@@ -5,8 +5,10 @@ using Microsoft.AspNetCore.Mvc;
 using PropertyDeals.API.Models.Deals;
 using PropertyDeals.Application.Common.Paging;
 using PropertyDeals.Application.Deals;
+using PropertyDeals.Application.Deals.Commands.AddParticipant;
 using PropertyDeals.Application.Deals.Commands.ChangeDealStatus;
 using PropertyDeals.Application.Deals.Commands.CreateDeal;
+using PropertyDeals.Application.Deals.Commands.RemoveParticipant;
 using PropertyDeals.Application.Deals.Queries.GetDealById;
 using PropertyDeals.Application.Deals.Queries.GetDeals;
 using PropertyDeals.Domain.Enums;
@@ -61,6 +63,40 @@ public sealed class DealsController(ISender sender) : ControllerBase
         CancellationToken cancellationToken)
     {
         await sender.Send(new ChangeDealStatusCommand(id, request.Status, request.ClosingDate), cancellationToken);
+
+        return NoContent();
+    }
+
+    // No role attribute: only the deal's listing agent may manage participants,
+    // and that depends on the deal, so the handler checks it.
+    [HttpPost("{id:int}/participants")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AddParticipantToDeal(
+        int id,
+        AddParticipantRequestModel request,
+        CancellationToken cancellationToken)
+    {
+        await sender.Send(new AddParticipantCommand(id, request.UserId, request.Role), cancellationToken);
+
+        return NoContent();
+    }
+
+    [HttpDelete("{id:int}/participants/{userId:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RemoveParticipantFromDeal(
+        int id,
+        int userId,
+        CancellationToken cancellationToken)
+    {
+        await sender.Send(new RemoveParticipantCommand(id, userId), cancellationToken);
 
         return NoContent();
     }
