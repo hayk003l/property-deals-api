@@ -9,6 +9,7 @@ using PropertyDeals.Application.Deals.Commands.AddParticipant;
 using PropertyDeals.Application.Deals.Commands.ChangeDealStatus;
 using PropertyDeals.Application.Deals.Commands.CreateDeal;
 using PropertyDeals.Application.Deals.Commands.RemoveParticipant;
+using PropertyDeals.Application.Deals.Queries.GetDealActivity;
 using PropertyDeals.Application.Deals.Queries.GetDealById;
 using PropertyDeals.Application.Deals.Queries.GetDeals;
 using PropertyDeals.Domain.Enums;
@@ -35,6 +36,17 @@ public sealed class DealsController(ISender sender) : ControllerBase
         [FromQuery] GetDealsQuery query,
         CancellationToken cancellationToken) =>
         Ok(await sender.Send(query, cancellationToken));
+
+    [HttpGet("{id:int}/activity")]
+    [ProducesResponseType<PagedResult<DealActivityDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<PagedResult<DealActivityDto>>> GetDealActivity(
+        int id,
+        int page = 1,
+        int pageSize = PagingExtensions.DefaultPageSize,
+        CancellationToken cancellationToken = default) =>
+        Ok(await sender.Send(new GetDealActivityQuery(id, page, pageSize), cancellationToken));
 
     [HttpPost]
     [Authorize(Roles = nameof(RolesEnum.Agent))]

@@ -10,12 +10,7 @@ public sealed class GetDealByIdHandler(IAppDbContext dbContext, ICurrentUser cur
 {
     public async Task<DealDetailsDto> Handle(GetDealByIdQuery request, CancellationToken cancellationToken)
     {
-        var query = dbContext.Deals.AsNoTracking();
-
-        if (currentUser.Role != RolesEnum.Admin)
-        {
-            query = query.VisibleTo(currentUser.UserId);
-        }
+        var query = dbContext.Deals.AsNoTracking().VisibleTo(currentUser);
 
         // Roles are stored as text, so OrderBy(p => p.Role) would sort alphabetically in SQL.
         // The CASE expression keeps the enum order: ListingAgent, BuyerAgent, Buyer, Seller.
