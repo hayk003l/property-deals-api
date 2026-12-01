@@ -20,6 +20,8 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
             ValidationException validation => CreateValidationProblem(validation),
             DomainValidationException domain => Create(StatusCodes.Status400BadRequest, "Invalid request.", domain.Message, domain.Code),
             NotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
+            ForbiddenException forbidden => Create(StatusCodes.Status403Forbidden, "Forbidden.", forbidden.Message, forbidden.Code),
+            ConflictException conflict => Create(StatusCodes.Status409Conflict, "Conflict.", conflict.Message, conflict.Code),
             ParticipantNotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
             DomainException domain => Create(StatusCodes.Status409Conflict, "Business rule violated.", domain.Message, domain.Code),
             DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }
