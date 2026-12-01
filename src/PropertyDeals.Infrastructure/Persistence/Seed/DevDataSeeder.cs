@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PropertyDeals.Domain.Entities;
+using PropertyDeals.Domain.Entities.Base;
 using PropertyDeals.Domain.Enums;
 using PropertyDeals.Domain.ValueObjects;
 
@@ -78,23 +79,38 @@ public static class DevDataSeeder
 
         var users = CreateUsers(utcNow);
         dbContext.Users.AddRange(users.All);
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await SaveWithoutDomainEventsAsync(dbContext, cancellationToken);
 
         var properties = CreateProperties(users.Agents, random, utcNow);
         dbContext.Properties.AddRange(properties);
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await SaveWithoutDomainEventsAsync(dbContext, cancellationToken);
 
         var timelines = CreateDeals(properties, users, random, utcNow, history);
         dbContext.Deals.AddRange(timelines.Select(t => t.Deal));
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await SaveWithoutDomainEventsAsync(dbContext, cancellationToken);
 
         dbContext.Documents.AddRange(CreateDocuments(timelines, random, utcNow, history));
         dbContext.ActivityLogs.AddRange(history
             .OrderBy(h => h.OccurredOnUtc)
             .Select(h => ActivityLog.Create(h.Deal.Id, h.Action, h.UserId, h.Details, h.OccurredOnUtc)));
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await SaveWithoutDomainEventsAsync(dbContext, cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The factories and domain methods raise events, but the seeder writes its own, more detailed
+    /// history rows. Clearing the events first stops AppDbContext from logging every change twice.
+    /// It also avoids mapping events raised before ids existed (e.g. status changes on unsaved deals).
+    /// </summary>
+    private static async Task SaveWithoutDomainEventsAsync(AppDbContext dbContext, CancellationToken cancellationToken)
+    {
+        foreach (var entry in dbContext.ChangeTracker.Entries<AggregateRoot>())
+        {
+            entry.Entity.ClearDomainEvents();
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     private static SeedUsers CreateUsers(DateTime utcNow)
