@@ -28,6 +28,11 @@ builder.Services
     .ConfigureApiBehaviorOptions(options =>
         options.InvalidModelStateResponseFactory = InvalidModelStateResponse.Create);
 
+// The OpenAPI generator reads these options, not MVC's above. Without the converter here too,
+// enums are documented as integers while the API sends their names.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
 builder.Services.AddApplication(builder.Configuration["MediatR:LicenseKey"]);
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.IsDevelopment());
 
@@ -49,7 +54,10 @@ builder.Services
         options.GroupNameFormat = "'v'VVV";
         options.SubstituteApiVersionInUrl = true;
     })
-    .AddOpenApi(options => options.Document.AddDocumentTransformer<DevUserHeaderTransformer>());
+    .AddOpenApi(options => options.Document
+        .AddDocumentTransformer<DocumentInfoTransformer>()
+        .AddDocumentTransformer<DevUserHeaderTransformer>()
+        .AddOperationTransformer<CamelCaseQueryParametersTransformer>());
 
 // TODO Phase 4: replace the dev header scheme with JWT.
 builder.Services

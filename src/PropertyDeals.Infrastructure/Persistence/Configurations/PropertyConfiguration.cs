@@ -31,6 +31,13 @@ public class PropertyConfiguration : IEntityTypeConfiguration<Property>
             address.Property(p => p.Street).HasMaxLength(Address.StreetMaxLength);
         });
 
+        // The city filter runs "WHERE lower(address_city) = @city". EF's fluent API can't describe
+        // an expression index, so DatabaseNames.PropertiesLowerCityIndex is created with raw SQL
+        // in a migration and is not part of the EF model.
+
+        // Optimistic concurrency through PostgreSQL's xmin system column (see DealConfiguration).
+        builder.Property<uint>(DatabaseNames.RowVersion).IsRowVersion();
+
         builder.Ignore(p => p.DomainEvents);
     }
 }

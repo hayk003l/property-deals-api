@@ -2,6 +2,7 @@ using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PropertyDeals.API.Models;
 using PropertyDeals.API.Models.Deals;
 using PropertyDeals.Application.Common.Paging;
 using PropertyDeals.Application.Deals;
@@ -50,7 +51,7 @@ public sealed class DealsController(ISender sender) : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = nameof(RolesEnum.Agent))]
-    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType<CreatedResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -60,7 +61,7 @@ public sealed class DealsController(ISender sender) : ControllerBase
         var id = await sender.Send(command, cancellationToken);
         var version = HttpContext.RequestedApiVersion!.ToString();
 
-        return CreatedAtAction(nameof(GetDealById), new { id, version }, new { id });
+        return CreatedAtAction(nameof(GetDealById), new { id, version }, new CreatedResponse(id));
     }
 
     [HttpPatch("{id:int}")]

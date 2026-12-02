@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PropertyDeals.Application.Common.Exceptions;
 using PropertyDeals.Domain.Exceptions;
+using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Domain.Exceptions.Participants;
 
 namespace PropertyDeals.API.ErrorHandling;
@@ -24,6 +25,14 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
             ConflictException conflict => Create(StatusCodes.Status409Conflict, "Conflict.", conflict.Message, conflict.Code),
             ParticipantNotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
             DomainException domain => Create(StatusCodes.Status409Conflict, "Business rule violated.", domain.Message, domain.Code),
+            // Subclass of DbUpdateException, so it must come before the DbUpdateException cases.
+            DbUpdateConcurrencyException
+                => Create(StatusCodes.Status409Conflict, "Conflict.",
+                    "The resource was changed by another request. Reload it and try again.", "conflict.concurrent_update"),
+            // Two CreateDeal requests raced past the handler's check; return the same code that check uses.
+            DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: DatabaseNames.OpenDealPerPropertyIndex } }
+                => Create(StatusCodes.Status409Conflict, "Conflict.",
+                    "The property already has an open deal.", "deal.property_has_open_deal"),
             DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }
                 => Create(StatusCodes.Status409Conflict, "Duplicate resource.", "The resource already exists.", "conflict.duplicate"),
             _ => Create(StatusCodes.Status500InternalServerError, "An unexpected error occurred.", null, "server.error")

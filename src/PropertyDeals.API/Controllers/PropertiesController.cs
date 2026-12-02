@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using MediatR;
+using PropertyDeals.API.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PropertyDeals.Application.Common.Paging;
@@ -34,7 +35,7 @@ public sealed class PropertiesController(ISender sender) : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = nameof(RolesEnum.Agent))]
-    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType<CreatedResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateProperty(CreatePropertyCommand command, CancellationToken cancellationToken)
@@ -42,6 +43,6 @@ public sealed class PropertiesController(ISender sender) : ControllerBase
         var id = await sender.Send(command, cancellationToken);
         var version = HttpContext.RequestedApiVersion!.ToString();
 
-        return CreatedAtAction(nameof(GetPropertyById), new { id, version }, new { id });
+        return CreatedAtAction(nameof(GetPropertyById), new { id, version }, new CreatedResponse(id));
     }
 }
