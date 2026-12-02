@@ -30,6 +30,8 @@ public static class DependencyInjection
 
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
+        services.AddSingleton(TimeProvider.System);
+
         return services;
     }
 }

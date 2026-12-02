@@ -56,3 +56,56 @@ Migrations run with `dotnet ef database update` locally, and later with a script
 
 ### SQL logging only in Development
 SQL commands are logged at Information level, with parameter values, only in Development; production logs only EF warnings and errors. The alternative was the same logging everywhere. Parameter values include emails and password hashes, so they must never reach production logs.
+
+## Phase 3 – Application layer and API
+
+### Feature folders with CQRS through MediatR
+Application code is grouped by feature (`Properties/`, `Deals/`), each use case in its own folder (`Commands/CreateDeal/` with command, handler and validator). Participants and activity live under `Deals/` because they belong to the Deal aggregate. The alternative was folders by kind (`Commands/`, `Handlers/`, `Validators/`). A change to one use case then touches one folder. MediatR pipeline behaviors add logging and validation to every request in one place; its licence key is read from user secrets, never committed.
+
+### FluentValidation is the only source of input rules
+Every command and query has a validator, run by a pipeline behavior before the handler. MVC's implicit `[Required]` on non-nullable reference types is switched off, so rules are not split between attributes and validators. Default messages are kept; custom messages are written only for `Must(...)` and conditional rules, where the default would be unclear. Validation checks the shape of input; business rules stay in the domain and are never repeated in handlers, so the two cannot drift apart.
+
+### Every error is RFC 9457 Problem Details with a stable `code`
+`GlobalExceptionHandler` maps exceptions to statuses: validation → 400, not found → 404, forbidden → 403, business rule or conflict → 409, unique violation → 409 `conflict.duplicate`, anything else → 500 `server.error` (logged, no details returned). Requests that fail before validation (unreadable JSON, a bad enum in the query string) use the same shape through `InvalidModelStateResponseFactory`, with camelCase keys and `code: "validation.failed"`, and System.Text.Json messages are not echoed because they contain internal type names. The alternative was ASP.NET's default responses, whose shape differs by where the error happened. Clients get one format and can switch on `code`.
+
+### URL-segment API versioning
+Routes are `api/v{version}/...`, with one OpenAPI document per version. The alternatives were a header or a query parameter. The version is visible in logs, links and Swagger, and caches treat versions as different URLs. `CreatedAtAction` passes both `id` and `version` so the `Location` header points to the same version.
+
+### Identity comes from claims through `ICurrentUser`; a temporary header scheme fills them
+Handlers read the user id and role from `ICurrentUser`, which reads claims. Until Phase 4, `DevHeaderAuthenticationHandler` builds those claims from an `X-User-Id` header after checking the user exists. The alternative was passing the user id in request bodies. Handlers never trust client-sent identity, and switching to JWT in Phase 4 changes only the authentication scheme, not one handler.
+
+### Time comes from `TimeProvider`
+Handlers take `TimeProvider` and pass `GetUtcNow().UtcDateTime` into the domain. `.DateTime` is never used: it has `Kind = Unspecified` and fails `Guard.EnsureUtc`. The alternative was `DateTime.UtcNow`. Tests can then use a fake clock.
+
+### The activity log is written from domain events when changes are saved
+`AppDbContext.SaveChangesAsync` collects domain events from tracked aggregates, saves, maps the events to `ActivityLog` rows, and saves again, inside one transaction (joining the caller's transaction if there is one). The alternative was each handler writing its own log rows. A handler cannot forget to log, a failed change writes no log row, and the history uses user ids, not personal data.
+
+### A deal you cannot see returns 404; a deal you can see but not change returns 403
+Non-participants and unknown ids get the same 404 body, so the API never confirms a deal exists to someone outside it. A participant who lacks the right role gets 403, because they already know the deal exists. The alternative was 403 for every permission failure, which leaks which deal ids exist.
+
+### Admins can read every deal but cannot change them
+Read visibility is defined once in `VisibleTo(ICurrentUser)`: admins see all deals, everyone else only deals they take part in. That is why `myRole` in the deal list is nullable. Changes go through `GetForListingAgentAsync`, which admins never pass because they are not participants. The alternative was admins having full write access, which would put changes in a deal's history from someone who is not part of it.
+
+### Only the listing agent changes a deal; the check runs in the handler
+Status changes and adding or removing participants are allowed only for the deal's listing agent, checked by `GetForListingAgentAsync` (404, then 403). The alternative was `[Authorize(Roles = "Agent")]`. Being an agent is not enough: the rule depends on the user's role in this particular deal, which only the handler can know.
+
+### Adding a participant returns 204, not 201
+`POST /deals/{id}/participants` returns 204. A 201 would need a `Location` header, and there is no endpoint for a single participant. The updated participant list is available from `GET /deals/{id}`.
+
+### Activity of a hidden deal returns 404, not an empty page
+`GET /deals/{id}/activity` first checks the deal is visible, then pages the log newest first, with `Id` as a tiebreaker for events saved at the same moment. Filtering the log by deal id alone would answer `200 []` for someone else's deal, which differs from the 404 that `GET /deals/{id}` returns.
+
+### List queries: filter, sort with a tiebreaker, project, then page
+Every list query filters, sorts with `Id` as the last sort key, projects to a DTO with `Select`, and pages with `Skip`/`Take` in SQL. Sorting is limited to an allowlist so an unknown value is a 400, not a 500, and price filters require a currency because amounts in different currencies cannot be compared. Without the tiebreaker, rows with equal sort values could appear on two pages or none.
+
+### Sorting by an enum in SQL needs an explicit `CASE`
+Enums are stored as text (Phase 2), so `OrderBy(p => p.Role)` sorts alphabetically in the database. Participants are ordered with a conditional expression that EF translates to `CASE`, keeping the domain order: ListingAgent, BuyerAgent, Buyer, Seller.
+
+### One open deal per property is guaranteed by a partial unique index
+`ux_deals_property_id_open` is unique on `property_id` only for rows whose status is not Closed or Cancelled. `CreateDealHandler` still checks first, so the normal case gets a clear message; the index is the guarantee when requests race. The alternative was the handler check alone, which two parallel requests can both pass: in a test with six parallel requests, five passed the check and only the index stopped them. A violation of this specific index is mapped to the same `deal.property_has_open_deal` code, so clients see one error either way. Closed and Cancelled are final states, so a deal can never re-open and break the index later. The plain `property_id` index is kept by name, because EF would otherwise treat the partial index as covering the foreign key and drop it.
+
+### The case-insensitive city filter has an expression index created in the migration
+The filter runs `WHERE lower(address_city) = @city`, which a normal index on `address_city` cannot serve. `ix_properties_lower_address_city` indexes `lower(address_city)` and is created with raw SQL in the migration, because EF's model cannot describe an expression index. The alternatives were a `citext` column or storing a lower-cased copy of the city. The expression index changes no data and no mapping; the cost is that the EF model does not know about it, so `PropertyConfiguration` points to the migration in a comment.
+
+### Optimistic concurrency through PostgreSQL's `xmin`
+`Deal` and `Property` map a `uint` row version to the `xmin` system column, which PostgreSQL changes on every update, so EF adds `WHERE xmin = @original` to each update and no column is added to the tables. A lost update becomes `DbUpdateConcurrencyException`, mapped to 409 `conflict.concurrent_update`; the client reloads and retries. The alternatives were last-write-wins, or a version column the application increments. Without it, two status changes made from the same loaded state would both succeed, and the second would skip the transition check against the real current status. The limit: adding or removing a participant only changes the `participants` table, not the deal row, so it does not change the deal's `xmin`; the unique `(user_id, deal_id)` index covers the race that matters there.
