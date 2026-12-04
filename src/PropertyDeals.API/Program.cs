@@ -11,30 +11,26 @@ using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Persistence.Seed;
 
 var builder = WebApplication.CreateBuilder(args);
+var configuration = builder.Configuration;
 
 builder.Services
     .AddControllers(options =>
     {
-        // FluentValidation is the single source of field rules, so we drop the implicit
-        // [Required] that MVC adds to non-nullable reference types.
         options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
     })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
-        // Don't echo System.Text.Json messages (they contain internal type names) to clients.
         options.AllowInputFormatterExceptionMessages = false;
     })
     .ConfigureApiBehaviorOptions(options =>
         options.InvalidModelStateResponseFactory = InvalidModelStateResponse.Create);
 
-// The OpenAPI generator reads these options, not MVC's above. Without the converter here too,
-// enums are documented as integers while the API sends their names.
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddApplication(builder.Configuration["MediatR:LicenseKey"]);
-builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddApplication(configuration["MediatR:LicenseKey"]);
+builder.Services.AddInfrastructure(configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -87,7 +83,8 @@ if (app.Environment.IsDevelopment())
 
     await using var scope = app.Services.CreateAsyncScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await DevDataSeeder.SeedAsync(dbContext, DateTime.UtcNow);
+    var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
+    await DevDataSeeder.SeedAsync(dbContext, passwordHasher, DateTime.UtcNow);
 }
 
 app.UseHttpsRedirection();
