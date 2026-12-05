@@ -6,8 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PropertyDeals.Application.Common.Exceptions;
 using PropertyDeals.Domain.Exceptions;
-using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Domain.Exceptions.Participants;
+using PropertyDeals.Infrastructure.Persistence;
 
 namespace PropertyDeals.API.ErrorHandling;
 
@@ -22,6 +22,7 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
             DomainValidationException domain => Create(StatusCodes.Status400BadRequest, "Invalid request.", domain.Message, domain.Code),
             NotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
             ForbiddenException forbidden => Create(StatusCodes.Status403Forbidden, "Forbidden.", forbidden.Message, forbidden.Code),
+            UnauthorizedException unauthorized => Create(StatusCodes.Status401Unauthorized, "Unauthorized.", unauthorized.Message, unauthorized.Code),
             ConflictException conflict => Create(StatusCodes.Status409Conflict, "Conflict.", conflict.Message, conflict.Code),
             ParticipantNotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
             DomainException domain => Create(StatusCodes.Status409Conflict, "Business rule violated.", domain.Message, domain.Code),

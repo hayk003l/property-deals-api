@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Domain.Entities;
 using PropertyDeals.Domain.Entities.Base;
 using PropertyDeals.Domain.Enums;
@@ -8,8 +9,8 @@ namespace PropertyDeals.Infrastructure.Persistence.Seed;
 
 public static class DevDataSeeder
 {
-    // TODO Phase 4: replace with a real hash from the password hasher so seeded users can log in.
-    private const string PlaceholderPasswordHash = "seed-placeholder-hash";
+    public const string DevPassword = "Password123!";
+
     private const int RandomSeed = 20261128;
     private const int PropertyCount = 45;
 
@@ -65,7 +66,10 @@ public static class DevDataSeeder
 
     private static readonly string[] PhotoFileNames = ["Front Exterior.jpg", "Kitchen.jpg", "Living Room.png", "Backyard.jpeg"];
 
-    public static async Task SeedAsync(AppDbContext dbContext, DateTime utcNow, CancellationToken cancellationToken = default)
+    public static async Task SeedAsync(AppDbContext dbContext,
+        IPasswordHasher passwordHasher,
+        DateTime utcNow,
+        CancellationToken cancellationToken = default)
     {
         if (await dbContext.Users.AnyAsync(cancellationToken))
         {
@@ -75,9 +79,11 @@ public static class DevDataSeeder
         var random = new Random(RandomSeed);
         var history = new List<HistoryEntry>();
 
+        var passwordHash = passwordHasher.Hash(DevPassword);
+
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var users = CreateUsers(utcNow);
+        var users = CreateUsers(passwordHash, utcNow);
         dbContext.Users.AddRange(users.All);
         await SaveWithoutDomainEventsAsync(dbContext, cancellationToken);
 
@@ -113,19 +119,19 @@ public static class DevDataSeeder
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private static SeedUsers CreateUsers(DateTime utcNow)
+    private static SeedUsers CreateUsers(string passwordHash, DateTime utcNow)
     {
-        var admin = User.Create(Email.Create("admin@example.com"), PlaceholderPasswordHash, RolesEnum.Admin, utcNow);
-        var agents = AgentNames.Select(name => CreateUser(name, RolesEnum.Agent, utcNow)).ToList();
-        var clients = ClientNames.Select(name => CreateUser(name, RolesEnum.Client, utcNow)).ToList();
+        var admin = User.Create(Email.Create("admin@example.com"), passwordHash, RolesEnum.Admin, utcNow);
+        var agents = AgentNames.Select(name => CreateUser(name, RolesEnum.Agent, passwordHash, utcNow)).ToList();
+        var clients = ClientNames.Select(name => CreateUser(name, RolesEnum.Client, passwordHash, utcNow)).ToList();
 
         return new SeedUsers(admin, agents, clients);
     }
 
-    private static User CreateUser(string fullName, RolesEnum role, DateTime utcNow)
+    private static User CreateUser(string fullName, RolesEnum role, string passwordHash, DateTime utcNow)
     {
         var email = Email.Create($"{fullName.Replace(' ', '.')}@example.com");
-        return User.Create(email, PlaceholderPasswordHash, role, utcNow);
+        return User.Create(email, passwordHash, role, utcNow);
     }
 
     private static List<Property> CreateProperties(IReadOnlyList<User> agents, Random random, DateTime utcNow)

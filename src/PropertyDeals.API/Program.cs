@@ -1,40 +1,41 @@
 using System.Text.Json.Serialization;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using PropertyDeals.API.Authentication;
+using PropertyDeals.API.Authorization;
 using PropertyDeals.API.ErrorHandling;
 using PropertyDeals.API.OpenApi;
 using PropertyDeals.Application;
 using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Infrastructure;
+using PropertyDeals.Infrastructure.Authentication;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Persistence.Seed;
 
 var builder = WebApplication.CreateBuilder(args);
+var configuration = builder.Configuration;
 
 builder.Services
     .AddControllers(options =>
     {
-        // FluentValidation is the single source of field rules, so we drop the implicit
-        // [Required] that MVC adds to non-nullable reference types.
         options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
     })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
-        // Don't echo System.Text.Json messages (they contain internal type names) to clients.
         options.AllowInputFormatterExceptionMessages = false;
     })
     .ConfigureApiBehaviorOptions(options =>
         options.InvalidModelStateResponseFactory = InvalidModelStateResponse.Create);
 
-// The OpenAPI generator reads these options, not MVC's above. Without the converter here too,
-// enums are documented as integers while the API sends their names.
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddApplication(builder.Configuration["MediatR:LicenseKey"]);
-builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddApplication(configuration["MediatR:LicenseKey"]);
+builder.Services.AddInfrastructure(configuration, builder.Environment.IsDevelopment());
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -56,15 +57,38 @@ builder.Services
     })
     .AddOpenApi(options => options.Document
         .AddDocumentTransformer<DocumentInfoTransformer>()
-        .AddDocumentTransformer<DevUserHeaderTransformer>()
+        .AddDocumentTransformer<BearerSecuritySchemeTransformer>()
         .AddOperationTransformer<CamelCaseQueryParametersTransformer>());
 
-// TODO Phase 4: replace the dev header scheme with JWT.
 builder.Services
-    .AddAuthentication(DevHeaderAuthenticationHandler.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, DevHeaderAuthenticationHandler>(DevHeaderAuthenticationHandler.SchemeName, null);
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer();
 
-builder.Services.AddAuthorization();
+builder.Services
+    .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((bearer, jwt) =>
+    {
+        bearer.MapInboundClaims = false;
+        bearer.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Value.Issuer,
+            ValidAudience = jwt.Value.Audience,
+            IssuerSigningKey = jwt.Value.CreateSigningKey(),
+            ValidateIssuerSigningKey = true,
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+            ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = JwtClaimNames.Subject,
+            RoleClaimType = JwtClaimNames.Role
+        };
+    });
+
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+    .AddAppPolicies();
+
+builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, ProblemDetailsAuthorizationResultHandler>();
+
+builder.Services.AddAuthRateLimiting(configuration);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
@@ -76,7 +100,7 @@ app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi().WithDocumentPerVersion();
+    app.MapOpenApi().WithDocumentPerVersion().AllowAnonymous();
     app.UseSwaggerUI(options =>
     {
         foreach (var description in app.DescribeApiVersions())
@@ -87,7 +111,8 @@ if (app.Environment.IsDevelopment())
 
     await using var scope = app.Services.CreateAsyncScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await DevDataSeeder.SeedAsync(dbContext, DateTime.UtcNow);
+    var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
+    await DevDataSeeder.SeedAsync(dbContext, passwordHasher, DateTime.UtcNow);
 }
 
 app.UseHttpsRedirection();
@@ -95,6 +120,10 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.UseRateLimiter();
+
 app.MapControllers();
 
 app.Run();
+
+public partial class Program;

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PropertyDeals.Application.Abstractions;
+using PropertyDeals.Infrastructure.Authentication;
 using PropertyDeals.Infrastructure.Persistence;
 
 namespace PropertyDeals.Infrastructure;
@@ -31,6 +32,15 @@ public static class DependencyInjection
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
         services.AddSingleton(TimeProvider.System);
+
+        services.AddSingleton<IPasswordHasher, PasswordHasher>();
+
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<ITokenService, TokenService>();
 
         return services;
     }

@@ -17,8 +17,8 @@ Api  ──►  Infrastructure  ──►  Application  ──►  Domain
 |---|---|
 | **Domain** | Entities, value objects (`Money`, `Address`, `Email`), domain events, domain exceptions with stable error codes. References nothing. |
 | **Application** | Use cases as commands and queries (MediatR), one folder per use case with its validator, and the interfaces they need, such as `IAppDbContext` and `ICurrentUser`. References only Domain. |
-| **Infrastructure** | EF Core with PostgreSQL, entity configurations, migrations, indexes, the transactional outbox, development seed data. Writes the activity log from domain events when changes are saved. |
-| **Api** | Versioned controllers, authentication, error handling (Problem Details), OpenAPI and Swagger UI. |
+| **Infrastructure** | EF Core with PostgreSQL, entity configurations, migrations, indexes, the transactional outbox, development seed data, password hashing and JWT creation. Writes the activity log from domain events when changes are saved. |
+| **Api** | Versioned controllers, JWT bearer authentication, authorization policies, rate limiting, error handling (Problem Details), OpenAPI and Swagger UI. |
 
 Every request goes through the same path:
 
@@ -41,8 +41,10 @@ Draft → Active → UnderContract → Closing → Closed
 - MediatR (CQRS with pipeline behaviors), FluentValidation
 - Asp.Versioning (URL-segment versioning), OpenAPI with Swagger UI
 - RFC 9457 Problem Details for every error
-- xUnit for tests
-- Planned: JWT, Redis, RabbitMQ, Amazon S3, GitHub Actions, Terraform on AWS
+- JWT bearer access tokens with rotating refresh tokens; passwords hashed with ASP.NET Core Identity's `PasswordHasher`
+- ASP.NET Core rate limiting on the authentication endpoints
+- xUnit; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL)
+- Planned: Redis, RabbitMQ, Amazon S3, GitHub Actions, Terraform on AWS
 
 ## Getting started
 
@@ -63,6 +65,11 @@ Prerequisites: [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker 
 4. Store the connection string in user secrets. The password must be the same as in `.env`:
    ```
    dotnet user-secrets set "ConnectionStrings:PropertyDeals" "Host=localhost;Port=5433;Database=property_deals;Username=property_deals_app;Password=<password from .env>" --project src/PropertyDeals.API
+   ```
+   Store a random JWT signing key the same way (Git Bash; at least 64 characters). The API refuses to start
+   without it:
+   ```
+   dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 64 | tr -d '\n')" --project src/PropertyDeals.API
    ```
 5. Create the database schema:
    ```
@@ -86,36 +93,53 @@ dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/Property
 
 With the API running in Development, open **http://localhost:5030/swagger**.
 
-Authentication is temporary until Phase 4 adds JWT: the API reads the user id from an `X-User-Id` header, checks
-that the user exists, and takes their role from the database. In Swagger UI, click **Authorize** and enter the id
-of a seeded user:
+1. Call `POST /api/v1/auth/login` with a seeded user. Every seeded user has the password `Password123!`:
 
-| Ids | Role | Can do |
-|---|---|---|
-| 1 | Admin | Read every deal |
-| 2–9 | Agent | Create properties and deals; manage deals where they are the listing agent |
-| 10–39 | Client | Read properties and the deals they take part in |
+   | User | Role | Can do |
+   |---|---|---|
+   | `admin@example.com` | Admin | Read every deal; create properties |
+   | `olivia.carter@example.com` (and 7 other agents) | Agent | Create properties and deals; manage deals where they are the listing agent |
+   | `james.walker@example.com` (and 29 other clients) | Client | Read properties and the deals they take part in |
+
+2. Copy `accessToken` from the response, click **Authorize** and paste it.
 
 Or with curl:
 ```
-curl -H "X-User-Id: 2" http://localhost:5030/api/v1/deals
+curl -X POST http://localhost:5030/api/v1/auth/login -H "Content-Type: application/json" \
+     -d '{"email":"olivia.carter@example.com","password":"Password123!"}'
+curl -H "Authorization: Bearer <accessToken>" http://localhost:5030/api/v1/deals
 ```
+
+### Authentication
+
+- **Access token:** a JWT valid for 15 minutes. Send it as `Authorization: Bearer <token>`.
+- **Refresh token:** valid for 7 days and usable once. `POST /auth/refresh` returns a new pair and retires the old
+  refresh token. Presenting a retired refresh token again ends that whole session, because it means the token was
+  copied.
+- **Logout:** `POST /auth/logout` ends the session of the given refresh token. An access token already issued stays
+  valid until it expires.
+- **Register:** always creates a Client account.
+- The `/auth` endpoints allow 10 requests per minute per IP address.
 
 ### Endpoints
 
-All routes start with `/api/v1` and need the header. "Participant" means any user on the deal; "listing agent"
-means the agent who created it.
+All routes start with `/api/v1`. Every route except `/auth/*` needs an access token. "Participant" means any user
+on the deal; "listing agent" means the agent who created it.
 
 | Method | Route | Who | Notes |
 |---|---|---|---|
-| GET | `/me` | anyone | The current user's id and role |
-| GET | `/properties` | anyone | Filters: `city`, `country`, `type`, `minBedrooms`, `minPrice`/`maxPrice` (with `currency`); `sort`: `price`, `-price`, `bedrooms`, `-bedrooms`; paged |
-| GET | `/properties/{id}` | anyone | |
-| POST | `/properties` | agent | 201 with `Location` |
+| POST | `/auth/register` | anyone | `{ email, password }`, password 8–128 characters; returns tokens |
+| POST | `/auth/login` | anyone | `{ email, password }`; returns tokens |
+| POST | `/auth/refresh` | anyone | `{ refreshToken }`; returns a new pair |
+| POST | `/auth/logout` | anyone | `{ refreshToken }`; 204 |
+| GET | `/me` | any user | The current user's id and role |
+| GET | `/properties` | any user | Filters: `city`, `country`, `type`, `minBedrooms`, `minPrice`/`maxPrice` (with `currency`); `sort`: `price`, `-price`, `bedrooms`, `-bedrooms`; paged |
+| GET | `/properties/{id}` | any user | |
+| POST | `/properties` | agent, admin | 201 with `Location` |
 | GET | `/deals` | participant, admin | Only your deals (admins: all), with your role on each; filter by `status`; paged |
 | GET | `/deals/{id}` | participant, admin | Includes participants |
 | POST | `/deals` | agent | The creator becomes the listing agent; one open deal per property |
-| PATCH | `/deals/{id}` | listing agent | Change status; `closingDate` is required for `UnderContract` |
+| PATCH | `/deals/{id}/status` | listing agent | Change status; `closingDate` is required for `UnderContract` |
 | POST | `/deals/{id}/participants` | listing agent | Add a buyer agent, buyer or seller; 204 |
 | DELETE | `/deals/{id}/participants/{userId}` | listing agent | The listing agent cannot be removed |
 | GET | `/deals/{id}/activity` | participant, admin | Full history, newest first; paged |
@@ -142,10 +166,11 @@ that clients can rely on:
 | Status | When | Example `code` |
 |---|---|---|
 | 400 | Invalid input; `errors` lists messages per camelCase field | `validation.failed` |
-| 401 | Missing or unknown `X-User-Id` | |
-| 403 | You can see the deal but your role on it does not allow the change | `deal.forbidden` |
+| 401 | Missing, invalid or expired access token; wrong login; unusable refresh token | `auth.invalid_credentials`, `auth.invalid_refresh_token` |
+| 403 | Your role does not allow the action, or you can see the deal but your role on it does not allow the change | `auth.forbidden`, `deal.forbidden` |
 | 404 | The resource does not exist, **or** it is a deal you are not part of | `deal.not_found` |
-| 409 | A business rule, a duplicate, or a concurrent update | `deal.property_has_open_deal`, `conflict.concurrent_update` |
+| 409 | A business rule, a duplicate, or a concurrent update | `deal.property_has_open_deal`, `user.email_taken`, `conflict.concurrent_update` |
+| 429 | Too many requests to `/auth` | `auth.too_many_requests` |
 
 A deal you are not part of returns the same 404 as a deal that does not exist, so the API never confirms that
 someone else's deal exists.
@@ -156,7 +181,15 @@ someone else's deal exists.
 dotnet test PropertyDeals.slnx
 ```
 
-The domain rules are covered by fast unit tests that need no database.
+| Project | Covers | Needs |
+|---|---|---|
+| `PropertyDeals.Domain.Tests` | Entities, value objects, the deal state machine, error codes | nothing |
+| `PropertyDeals.Infrastructure.Tests` | Password hashing, JWT creation, the outbox | nothing |
+| `PropertyDeals.Application.Tests` | Auth handlers and validators, on EF Core's in-memory provider | nothing |
+| `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules | Docker running |
+
+The integration tests start their own PostgreSQL container with Testcontainers and apply the migrations; they do
+not touch the development database.
 
 ## Status
 
@@ -164,7 +197,7 @@ The domain rules are covered by fast unit tests that need no database.
 - [x] Phase 1 – Domain layer
 - [x] Phase 2 – Persistence (EF Core, migrations, seed data)
 - [x] Phase 3 – Application layer and API
-- [ ] Phase 4 – Authentication and authorization
+- [x] Phase 4 – Authentication and authorization
 - [ ] Phase 5 – Documents with S3
 - [ ] Phase 6 – Cache, events and idempotency
 - [ ] Phase 7 – Testing and CI

@@ -10,6 +10,7 @@ public interface IAppDbContext
     DbSet<Document> Documents { get; }
     DbSet<Property> Properties { get; }
     DbSet<ActivityLog> ActivityLogs { get; }
+    DbSet<RefreshToken> RefreshTokens { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

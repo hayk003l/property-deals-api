@@ -13,6 +13,8 @@
     <Project Path="src/PropertyDeals.API/PropertyDeals.API.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/PropertyDeals.Api.IntegrationTests/PropertyDeals.Api.IntegrationTests.csproj" />
+    <Project Path="tests/PropertyDeals.Application.Tests/PropertyDeals.Application.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Domain.Tests/PropertyDeals.Domain.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Infrastructure.Tests/PropertyDeals.Infrastructure.Tests.csproj" />
   </Folder>

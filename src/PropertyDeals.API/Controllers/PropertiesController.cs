@@ -1,14 +1,14 @@
 using Asp.Versioning;
 using MediatR;
-using PropertyDeals.API.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PropertyDeals.API.Authorization;
+using PropertyDeals.API.Models;
 using PropertyDeals.Application.Common.Paging;
 using PropertyDeals.Application.Properties;
 using PropertyDeals.Application.Properties.Commands.CreateProperty;
 using PropertyDeals.Application.Properties.Queries.GetProperties;
 using PropertyDeals.Application.Properties.Queries.GetPropertyById;
-using PropertyDeals.Domain.Enums;
 
 namespace PropertyDeals.API.Controllers;
 
@@ -34,7 +34,7 @@ public sealed class PropertiesController(ISender sender) : ControllerBase
         Ok(await sender.Send(query, cancellationToken));
 
     [HttpPost]
-    [Authorize(Roles = nameof(RolesEnum.Agent))]
+    [Authorize(Policy = Policies.CanCreateProperty)]
     [ProducesResponseType<CreatedResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
