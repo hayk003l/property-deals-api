@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
 
 namespace PropertyDeals.Infrastructure.Authentication;
 
@@ -11,4 +13,6 @@ public sealed class JwtOptions
     [Required, MinLength(64)] public string SigningKey { get; init; } = null!;
     [Range(1, 60)] public int AccessTokenMinutes { get; init; } = 15;
     [Range(1, 90)] public int RefreshTokenDays { get; init; } = 7;
+
+    public SymmetricSecurityKey CreateSigningKey() => new(Encoding.UTF8.GetBytes(SigningKey));
 }

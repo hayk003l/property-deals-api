@@ -22,9 +22,7 @@ public sealed class TokenService : ITokenService
     public TokenService(IOptions<JwtOptions> options, TimeProvider timeProvider)
     {
         _options = options.Value;
-        _credentials = new SigningCredentials(
-            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey)),
-            SecurityAlgorithms.HmacSha256);
+        _credentials = new SigningCredentials(_options.CreateSigningKey(), SecurityAlgorithms.HmacSha256);
         _timeProvider = timeProvider;
     }
 
@@ -37,9 +35,9 @@ public sealed class TokenService : ITokenService
         {
             Subject = new ClaimsIdentity(
             [
-                new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
-                new Claim("role", role.ToString()),
-                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+                new Claim(JwtClaimNames.Subject, userId.ToString()),
+                new Claim(JwtClaimNames.Role, role.ToString()),
+                new Claim(JwtClaimNames.TokenId, Guid.NewGuid().ToString())
             ]),
             Issuer = _options.Issuer,
             Audience = _options.Audience,

@@ -1,12 +1,15 @@
 using System.Text.Json.Serialization;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using PropertyDeals.API.Authentication;
 using PropertyDeals.API.ErrorHandling;
 using PropertyDeals.API.OpenApi;
 using PropertyDeals.Application;
 using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Infrastructure;
+using PropertyDeals.Infrastructure.Authentication;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Persistence.Seed;
 
@@ -52,13 +55,30 @@ builder.Services
     })
     .AddOpenApi(options => options.Document
         .AddDocumentTransformer<DocumentInfoTransformer>()
-        .AddDocumentTransformer<DevUserHeaderTransformer>()
+        .AddDocumentTransformer<BearerSecuritySchemeTransformer>()
         .AddOperationTransformer<CamelCaseQueryParametersTransformer>());
 
-// TODO Phase 4: replace the dev header scheme with JWT.
 builder.Services
-    .AddAuthentication(DevHeaderAuthenticationHandler.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, DevHeaderAuthenticationHandler>(DevHeaderAuthenticationHandler.SchemeName, null);
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer();
+
+builder.Services
+    .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((bearer, jwt) =>
+    {
+        bearer.MapInboundClaims = false;
+        bearer.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Value.Issuer,
+            ValidAudience = jwt.Value.Audience,
+            IssuerSigningKey = jwt.Value.CreateSigningKey(),
+            ValidateIssuerSigningKey = true,
+            ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+            ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = JwtClaimNames.Subject,
+            RoleClaimType = JwtClaimNames.Role
+        };
+    });
 
 builder.Services.AddAuthorization();
 
