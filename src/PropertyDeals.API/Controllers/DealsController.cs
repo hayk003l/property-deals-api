@@ -2,6 +2,7 @@ using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PropertyDeals.API.Authorization;
 using PropertyDeals.API.Models;
 using PropertyDeals.API.Models.Deals;
 using PropertyDeals.Application.Common.Paging;
@@ -13,7 +14,6 @@ using PropertyDeals.Application.Deals.Commands.RemoveParticipant;
 using PropertyDeals.Application.Deals.Queries.GetDealActivity;
 using PropertyDeals.Application.Deals.Queries.GetDealById;
 using PropertyDeals.Application.Deals.Queries.GetDeals;
-using PropertyDeals.Domain.Enums;
 
 namespace PropertyDeals.API.Controllers;
 
@@ -50,7 +50,7 @@ public sealed class DealsController(ISender sender) : ControllerBase
         Ok(await sender.Send(new GetDealActivityQuery(id, page, pageSize), cancellationToken));
 
     [HttpPost]
-    [Authorize(Roles = nameof(RolesEnum.Agent))]
+    [Authorize(Policy = Policies.CanCreateDeal)]
     [ProducesResponseType<CreatedResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -64,7 +64,7 @@ public sealed class DealsController(ISender sender) : ControllerBase
         return CreatedAtAction(nameof(GetDealById), new { id, version }, new CreatedResponse(id));
     }
 
-    [HttpPatch("{id:int}")]
+    [HttpPatch("{id:int}/status")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
@@ -80,8 +80,7 @@ public sealed class DealsController(ISender sender) : ControllerBase
         return NoContent();
     }
 
-    // No role attribute: only the deal's listing agent may manage participants,
-    // and that depends on the deal, so the handler checks it.
+
     [HttpPost("{id:int}/participants")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)]

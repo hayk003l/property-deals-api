@@ -115,7 +115,7 @@ means the agent who created it.
 | GET | `/deals` | participant, admin | Only your deals (admins: all), with your role on each; filter by `status`; paged |
 | GET | `/deals/{id}` | participant, admin | Includes participants |
 | POST | `/deals` | agent | The creator becomes the listing agent; one open deal per property |
-| PATCH | `/deals/{id}` | listing agent | Change status; `closingDate` is required for `UnderContract` |
+| PATCH | `/deals/{id}/status` | listing agent | Change status; `closingDate` is required for `UnderContract` |
 | POST | `/deals/{id}/participants` | listing agent | Add a buyer agent, buyer or seller; 204 |
 | DELETE | `/deals/{id}/participants/{userId}` | listing agent | The listing agent cannot be removed |
 | GET | `/deals/{id}/activity` | participant, admin | Full history, newest first; paged |

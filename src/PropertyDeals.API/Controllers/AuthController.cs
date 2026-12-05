@@ -2,6 +2,8 @@ using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using PropertyDeals.API.Authorization;
 using PropertyDeals.Application.Auth;
 using PropertyDeals.Application.Auth.Commands.Login;
 using PropertyDeals.Application.Auth.Commands.Logout;
@@ -14,6 +16,8 @@ namespace PropertyDeals.API.Controllers;
 [ApiVersion(1)]
 [Route("api/v{version:apiVersion}/[controller]")]
 [AllowAnonymous]
+[EnableRateLimiting(AuthRateLimiting.PolicyName)]
+[ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
 public sealed class AuthController(ISender sender) : ControllerBase
 {
     [HttpPost("register")]
