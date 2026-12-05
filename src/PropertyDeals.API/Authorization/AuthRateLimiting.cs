@@ -8,11 +8,16 @@ public static class AuthRateLimiting
 {
     public const string PolicyName = "auth";
 
-    private const int PermitLimit = 10;
+    public const string PermitLimitKey = "RateLimiting:AuthPermitLimit";
+
+    private const int DefaultPermitLimit = 10;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
 
-    public static IServiceCollection AddAuthRateLimiting(this IServiceCollection services) =>
-        services.AddRateLimiter(options =>
+    public static IServiceCollection AddAuthRateLimiting(this IServiceCollection services, IConfiguration configuration)
+    {
+        var permitLimit = configuration.GetValue(PermitLimitKey, DefaultPermitLimit);
+
+        return services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
@@ -20,7 +25,7 @@ public static class AuthRateLimiting
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                 _ => new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = PermitLimit,
+                    PermitLimit = permitLimit,
                     Window = Window,
                     QueueLimit = 0
                 }));
@@ -49,4 +54,5 @@ public static class AuthRateLimiting
                 });
             };
         });
+    }
 }
