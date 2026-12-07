@@ -9,6 +9,8 @@ namespace PropertyDeals.Domain.Tests.Entities;
 
 public class DocumentTests
 {
+    private const long Size = 120_000;
+
     [Fact]
     public void Create_WithValidInput_StartsPendingUpload()
     {
@@ -183,7 +185,7 @@ public class DocumentTests
     {
         var document = NewDocument();
 
-        document.MarkUploaded(Now);
+        document.MarkUploaded(Size, Now);
 
         Assert.Equal(DocumentStatusEnum.Uploaded, document.Status);
         var raised = Assert.IsType<DocumentUploadedEvent>(Assert.Single(document.DomainEvents));
@@ -197,9 +199,9 @@ public class DocumentTests
     public void MarkUploaded_WhenAlreadyUploaded_ThrowsInvalidDocumentStatusTransitionException()
     {
         var document = NewDocument();
-        document.MarkUploaded(Now);
+        document.MarkUploaded(Size, Now);
 
-        var exception = Assert.Throws<InvalidDocumentStatusTransitionException>(() => document.MarkUploaded(Now));
+        var exception = Assert.Throws<InvalidDocumentStatusTransitionException>(() => document.MarkUploaded(Size, Now));
 
         Assert.Equal(DocumentStatusEnum.Uploaded, exception.From);
         Assert.Equal(DocumentStatusEnum.Uploaded, exception.To);
@@ -211,7 +213,7 @@ public class DocumentTests
         var document = NewDocument();
         document.Delete(ListingAgentId, Now);
 
-        var exception = Assert.Throws<InvalidDocumentStatusTransitionException>(() => document.MarkUploaded(Now));
+        var exception = Assert.Throws<InvalidDocumentStatusTransitionException>(() => document.MarkUploaded(Size, Now));
 
         Assert.Equal(DocumentStatusEnum.Deleted, exception.From);
         Assert.Equal(DocumentStatusEnum.Deleted, document.Status);
@@ -224,7 +226,7 @@ public class DocumentTests
     {
         var document = NewDocument();
 
-        Assert.Throws<ArgumentException>(() => document.MarkUploaded(NowAs(kind)));
+        Assert.Throws<ArgumentException>(() => document.MarkUploaded(Size, NowAs(kind)));
 
         Assert.Equal(DocumentStatusEnum.PendingUpload, document.Status);
     }
@@ -248,7 +250,7 @@ public class DocumentTests
     public void Delete_WhenUploaded_SetsDeleted()
     {
         var document = NewDocument();
-        document.MarkUploaded(Now);
+        document.MarkUploaded(Size, Now);
 
         document.Delete(ListingAgentId, Now);
 
@@ -290,5 +292,110 @@ public class DocumentTests
         Assert.Throws<ArgumentException>(() => document.Delete(ListingAgentId, NowAs(kind)));
 
         Assert.Equal(DocumentStatusEnum.PendingUpload, document.Status);
+    }
+
+    [Theory]
+    [InlineData("a.pdf", "application/pdf")]
+    [InlineData("a.doc", "application/msword")]
+    [InlineData("a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+    [InlineData("a.jpg", "image/jpeg")]
+    [InlineData("a.jpeg", "image/jpeg")]
+    [InlineData("a.png", "image/png")]
+    [InlineData("SCAN.PNG", "image/png")]
+    [InlineData("Photo.JpEg", "image/jpeg")]
+    public void Create_SetsContentTypeFromExtension(string fileName, string contentType)
+    {
+        var document = Document.Create(DealId, fileName, ListingAgentId, Now);
+
+        Assert.Equal(contentType, document.ContentType);
+        Assert.True(document.ContentType.Length <= Document.ContentTypeMaxLength);
+    }
+
+    [Fact]
+    public void Create_SetsCreatedOnAndLeavesUploadFieldsEmpty()
+    {
+        var document = Document.Create(DealId, "contract.pdf", ListingAgentId, Now);
+
+        Assert.Equal(Now, document.CreatedOnUtc);
+        Assert.Null(document.SizeBytes);
+        Assert.Null(document.UploadedOnUtc);
+    }
+
+    [Fact]
+    public void MarkUploaded_StoresSizeAndUploadTime()
+    {
+        var document = NewDocument();
+        var uploadedAt = Now.AddMinutes(3);
+
+        document.MarkUploaded(Size, uploadedAt);
+
+        Assert.Equal(Size, document.SizeBytes);
+        Assert.Equal(uploadedAt, document.UploadedOnUtc);
+        Assert.Equal(Now, document.CreatedOnUtc);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(Document.MaxSizeBytes)]
+    public void MarkUploaded_WithSizeWithinLimits_Succeeds(long sizeBytes)
+    {
+        var document = NewDocument();
+
+        document.MarkUploaded(sizeBytes, Now);
+
+        Assert.Equal(DocumentStatusEnum.Uploaded, document.Status);
+        Assert.Equal(sizeBytes, document.SizeBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(Document.MaxSizeBytes + 1)]
+    [InlineData(long.MaxValue)]
+    public void MarkUploaded_WithInvalidSize_ThrowsAndLeavesDocumentUnchanged(long sizeBytes)
+    {
+        var document = NewDocument();
+
+        var exception = Assert.Throws<InvalidDocumentSizeException>(() => document.MarkUploaded(sizeBytes, Now));
+
+        Assert.Equal(sizeBytes, exception.SizeBytes);
+        Assert.Equal(DocumentStatusEnum.PendingUpload, document.Status);
+        Assert.Null(document.SizeBytes);
+        Assert.Null(document.UploadedOnUtc);
+        Assert.Empty(document.DomainEvents);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void MarkUploaded_WithEmptyFile_SaysTheFileIsEmpty(long sizeBytes)
+    {
+        var document = NewDocument();
+
+        var exception = Assert.Throws<InvalidDocumentSizeException>(() => document.MarkUploaded(sizeBytes, Now));
+
+        Assert.Equal("The uploaded file is empty.", exception.Message);
+    }
+
+    [Fact]
+    public void MarkUploaded_WithTooLargeFile_NamesSizeAndLimit()
+    {
+        var document = NewDocument();
+
+        var exception = Assert.Throws<InvalidDocumentSizeException>(
+            () => document.MarkUploaded(Document.MaxSizeBytes + 1, Now));
+
+        Assert.Contains((Document.MaxSizeBytes + 1).ToString(), exception.Message);
+        Assert.Contains(Document.MaxSizeBytes.ToString(), exception.Message);
+    }
+
+    [Fact]
+    public void MarkUploaded_WithInvalidSizeOnDeletedDocument_ReportsTheSizeFirst()
+    {
+        var document = NewDocument();
+        document.Delete(ListingAgentId, Now);
+
+        Assert.Throws<InvalidDocumentSizeException>(() => document.MarkUploaded(0, Now));
+        Assert.Equal(DocumentStatusEnum.Deleted, document.Status);
     }
 }

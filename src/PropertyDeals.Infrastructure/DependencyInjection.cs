@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Infrastructure.Authentication;
 using PropertyDeals.Infrastructure.Persistence;
+using PropertyDeals.Infrastructure.Storage;
 
 namespace PropertyDeals.Infrastructure;
 
@@ -40,7 +42,19 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<StorageOptions>()
+            .Bind(configuration.GetSection(StorageOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart()
+            .Validate(o => (o.AccessKey == null) == (o.SecretKey == null),
+                "Storage:AccessKey and Storage:SecretKey must be set together.");
+
         services.AddSingleton<ITokenService, TokenService>();
+
+        services.AddSingleton(sp =>
+            AmazonS3ClientFactory.Create(sp.GetRequiredService<IOptions<StorageOptions>>().Value));
+
+        services.AddSingleton<IFileStorage, S3FileStorage>();
 
         return services;
     }

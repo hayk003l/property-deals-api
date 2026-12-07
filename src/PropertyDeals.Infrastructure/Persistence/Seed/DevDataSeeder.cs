@@ -427,7 +427,7 @@ public static class DevDataSeeder
 
                 if (at <= utcNow)
                 {
-                    document.MarkUploaded(at);
+                    document.MarkUploaded(random.Next(50_000, 3_000_000), at);
                     history.Add(new HistoryEntry(timeline.Deal, ActivityActionEnum.DocumentUploaded, uploadedBy, $"Uploaded \"{fileName}\".", at));
                 }
 

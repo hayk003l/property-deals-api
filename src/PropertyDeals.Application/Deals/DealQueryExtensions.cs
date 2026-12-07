@@ -3,6 +3,7 @@ using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Application.Common.Exceptions;
 using PropertyDeals.Domain.Entities;
 using PropertyDeals.Domain.Enums;
+using PropertyDeals.Domain.Exceptions.Deals;
 
 namespace PropertyDeals.Application.Deals;
 
@@ -38,5 +39,23 @@ public static class DealQueryExtensions
         }
 
         return deal;
+    }
+
+    public static async Task<Deal> GetForParticipantAsync(this IQueryable<Deal> deals,
+        int dealId,
+        int userId,
+        CancellationToken cancellationToken) =>
+        await deals
+            .Include(d => d.DealParticipants)
+            .VisibleTo(userId)
+            .FirstOrDefaultAsync(d => d.Id == dealId, cancellationToken)
+        ?? throw new NotFoundException("Deal", dealId);
+
+    public static void EnsureOpen(this Deal deal)
+    {
+        if (deal.Status is DealStatusEnum.Closed or DealStatusEnum.Cancelled)
+        {
+            throw new DealNotEditableException(deal.Status);
+        }
     }
 }

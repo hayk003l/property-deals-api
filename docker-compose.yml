@@ -19,5 +19,39 @@ services:
       retries: 10
     restart: unless-stopped
 
+  localstack:
+    image: localstack/localstack:4.12.0
+    container_name: property-deals-localstack
+    environment:
+      SERVICES: s3
+      S3_SKIP_SIGNATURE_VALIDATION: 0
+    ports:
+      - "4566:4566"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  localstack-init:
+    image: amazon/aws-cli:2.31.0
+    container_name: property-deals-localstack-init
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        aws --endpoint-url http://localstack:4566 s3api head-bucket --bucket ${S3_BUCKET:-property-deals-documents}
+        || aws --endpoint-url http://localstack:4566 s3api create-bucket --bucket ${S3_BUCKET:-property-deals-documents}
+        && aws --endpoint-url http://localstack:4566 s3api put-public-access-block --bucket ${S3_BUCKET:-property-deals-documents}
+        --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+    restart: "no"
+
 volumes:
   postgres-data:
