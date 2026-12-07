@@ -50,4 +50,8 @@ public class DomainExceptionCodeTests
     public void InvalidDocumentStatusTransitionException_HasStableCode() =>
         Assert.Equal("document.invalid_status_transition",
             new InvalidDocumentStatusTransitionException(DocumentStatusEnum.Deleted, DocumentStatusEnum.Uploaded).Code);
+
+    [Fact]
+    public void InvalidDocumentSizeException_HasStableCode() =>
+        Assert.Equal("document.invalid_size", new InvalidDocumentSizeException(0).Code);
 }

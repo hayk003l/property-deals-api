@@ -130,6 +130,16 @@ namespace PropertyDeals.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("content_type");
+
+                    b.Property<DateTime>("CreatedOnUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_on_utc");
+
                     b.Property<int>("DealId")
                         .HasColumnType("integer")
                         .HasColumnName("deal_id");
@@ -146,6 +156,10 @@ namespace PropertyDeals.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("s3_key");
 
+                    b.Property<long?>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -155,6 +169,10 @@ namespace PropertyDeals.Infrastructure.Persistence.Migrations
                     b.Property<int>("UploadedBy")
                         .HasColumnType("integer")
                         .HasColumnName("uploaded_by");
+
+                    b.Property<DateTime?>("UploadedOnUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("uploaded_on_utc");
 
                     b.HasKey("Id")
                         .HasName("pk_documents");

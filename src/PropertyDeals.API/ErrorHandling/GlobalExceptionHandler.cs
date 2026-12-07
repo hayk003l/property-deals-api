@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PropertyDeals.Application.Common.Exceptions;
 using PropertyDeals.Domain.Exceptions;
+using PropertyDeals.Domain.Exceptions.Documents;
 using PropertyDeals.Domain.Exceptions.Participants;
 using PropertyDeals.Infrastructure.Persistence;
 
@@ -25,6 +26,7 @@ public sealed class GlobalExceptionHandler(IProblemDetailsService problemDetails
             UnauthorizedException unauthorized => Create(StatusCodes.Status401Unauthorized, "Unauthorized.", unauthorized.Message, unauthorized.Code),
             ConflictException conflict => Create(StatusCodes.Status409Conflict, "Conflict.", conflict.Message, conflict.Code),
             ParticipantNotFoundException notFound => Create(StatusCodes.Status404NotFound, "Resource not found.", notFound.Message, notFound.Code),
+            InvalidDocumentSizeException size => Create(StatusCodes.Status400BadRequest, "Invalid file size.", size.Message, size.Code),
             DomainException domain => Create(StatusCodes.Status409Conflict, "Business rule violated.", domain.Message, domain.Code),
             // Subclass of DbUpdateException, so it must come before the DbUpdateException cases.
             DbUpdateConcurrencyException

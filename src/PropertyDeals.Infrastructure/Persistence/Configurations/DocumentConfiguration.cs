@@ -13,6 +13,7 @@ public class DocumentConfiguration : IEntityTypeConfiguration<Document>
 
         builder.Property(d => d.FileName).HasMaxLength(Document.FileNameMaxLength);
         builder.Property(d => d.S3Key).HasColumnName("s3_key").HasMaxLength(Document.S3KeyMaxLength);
+        builder.Property(d => d.ContentType).HasMaxLength(Document.ContentTypeMaxLength);
 
         builder.HasOne<Deal>().WithMany().HasForeignKey(d => d.DealId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(d => d.UploadedBy).OnDelete(DeleteBehavior.Restrict);

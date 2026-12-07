@@ -22,6 +22,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("ConnectionStrings:PropertyDeals", ConnectionString);
         builder.UseSetting("Jwt:SigningKey", SigningKey);
         builder.UseSetting(AuthRateLimiting.PermitLimitKey, "1000");
+        builder.UseSetting("Storage:BucketName", "integration-tests");
     }
 
     public async Task InitializeAsync()

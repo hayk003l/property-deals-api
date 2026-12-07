@@ -10,15 +10,28 @@ public class Document : AggregateRoot
 {
     public const int FileNameMaxLength = 255;
     public const int S3KeyMaxLength = 100;
+    public const int ContentTypeMaxLength = 100;
+    public const long MaxSizeBytes = 10 * 1024 * 1024;
 
-    private static readonly HashSet<string> AllowedExtensions =
-    [".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png"];
+    private static readonly IReadOnlyDictionary<string, string> ContentTypesByExtensions = new Dictionary<string, string>()
+    {
+        {".pdf", "application/pdf"},
+        {".doc", "application/msword"},
+        {".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        {".jpg", "image/jpeg"},
+        {".jpeg", "image/jpeg"},
+        {".png", "image/png"}
+    };
 
     public int DealId { get; private set; }
     public string FileName { get; private set; } = null!;
     public string S3Key { get; private set; } = null!;
     public int UploadedBy { get; private set; }
     public DocumentStatusEnum Status { get; private set; }
+    public string ContentType { get; private set; } = null!;
+    public long? SizeBytes { get; private set; }
+    public DateTime CreatedOnUtc { get; private set; }
+    public DateTime? UploadedOnUtc { get; private set; }
 
     private Document() { }
 
@@ -54,22 +67,36 @@ public class Document : AggregateRoot
         }
 
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
-        if (!AllowedExtensions.Contains(extension))
+        if (!ContentTypesByExtensions.TryGetValue(extension, out var contentType))
         {
             throw new DomainValidationException($"Files of type '{extension}' are not allowed.");
         }
 
         var s3Key = $"deals/{dealId}/{Guid.NewGuid()}{extension}";
 
-        var document = new Document { DealId = dealId, FileName = fileName, S3Key = s3Key, Status = DocumentStatusEnum.PendingUpload, UploadedBy = uploadedBy };
+        var document = new Document
+        {
+            DealId = dealId,
+            FileName = fileName,
+            S3Key = s3Key,
+            Status = DocumentStatusEnum.PendingUpload,
+            UploadedBy = uploadedBy,
+            ContentType = contentType,
+            CreatedOnUtc = utcNow
+        };
         document.RaiseDomainEvent(new DocumentCreatedEvent(document, utcNow));
 
         return document;
     }
 
-    public void MarkUploaded(DateTime utcNow)
+    public void MarkUploaded(long sizeBytes, DateTime utcNow)
     {
         Guard.EnsureUtc(utcNow);
+
+        if (sizeBytes <= 0 || sizeBytes > MaxSizeBytes)
+        {
+            throw new InvalidDocumentSizeException(sizeBytes);
+        }
 
         if (Status != DocumentStatusEnum.PendingUpload)
         {
@@ -77,6 +104,9 @@ public class Document : AggregateRoot
         }
 
         Status = DocumentStatusEnum.Uploaded;
+        SizeBytes = sizeBytes;
+        UploadedOnUtc = utcNow;
+
         RaiseDomainEvent(new DocumentUploadedEvent(Id, DealId, UploadedBy, utcNow));
     }
 

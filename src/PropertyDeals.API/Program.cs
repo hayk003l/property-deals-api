@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Amazon.S3;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -14,6 +15,7 @@ using PropertyDeals.Infrastructure;
 using PropertyDeals.Infrastructure.Authentication;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Persistence.Seed;
+using PropertyDeals.Infrastructure.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
@@ -113,6 +115,9 @@ if (app.Environment.IsDevelopment())
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
     await DevDataSeeder.SeedAsync(dbContext, passwordHasher, DateTime.UtcNow);
+
+    var storageOptions = scope.ServiceProvider.GetRequiredService<IOptions<StorageOptions>>().Value;
+    await DevelopmentBucket.EnsureExistsAsync(scope.ServiceProvider.GetRequiredService<IAmazonS3>(), storageOptions.BucketName);
 }
 
 app.UseHttpsRedirection();
