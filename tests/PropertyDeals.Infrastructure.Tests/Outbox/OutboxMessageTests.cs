@@ -107,7 +107,7 @@ public class OutboxMessageTests
     public void MarkProcessed_AfterFailure_ClearsError()
     {
         var message = NewMessage();
-        message.MarkFailed("RabbitMQ unavailable");
+        message.MarkFailed("RabbitMQ unavailable", Now);
 
         message.MarkProcessed(Now);
 
@@ -132,7 +132,7 @@ public class OutboxMessageTests
     {
         var message = NewMessage();
 
-        message.MarkFailed("  RabbitMQ unavailable  ");
+        message.MarkFailed("  RabbitMQ unavailable  ", Now);
 
         Assert.Equal("RabbitMQ unavailable", message.Error);
         Assert.Equal(1, message.Attempts);
@@ -147,7 +147,7 @@ public class OutboxMessageTests
     {
         var message = NewMessage();
 
-        message.MarkFailed(error!);
+        message.MarkFailed(error!, Now);
 
         Assert.Equal("Unknown error.", message.Error);
         Assert.Equal(1, message.Attempts);
@@ -158,36 +158,80 @@ public class OutboxMessageTests
     {
         var message = NewMessage();
 
-        message.MarkFailed(new string('x', OutboxMessage.ErrorMaxLength + 500));
+        message.MarkFailed(new string('x', OutboxMessage.ErrorMaxLength + 500), Now);
 
         Assert.Equal(OutboxMessage.ErrorMaxLength, message.Error!.Length);
         Assert.Equal(1, message.Attempts);
     }
 
     [Fact]
-    public void CanRetry_BeforeMaxAttempts_IsTrue()
+    public void Create_HasNoScheduledAttempt()
+    {
+        Assert.Null(NewMessage().NextAttemptOnUtc);
+    }
+
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 4)]
+    [InlineData(3, 8)]
+    [InlineData(5, 32)]
+    [InlineData(8, 256)]
+    public void MarkFailed_SchedulesNextAttemptWithExponentialBackOff(int failures, int expectedDelaySeconds)
+    {
+        var message = NewMessage();
+        var failedAt = Now;
+
+        for (var i = 0; i < failures; i++)
+        {
+            failedAt = Now.AddMinutes(i);
+            message.MarkFailed("boom", failedAt);
+        }
+
+        Assert.Equal(failures, message.Attempts);
+        Assert.Equal(failedAt.AddSeconds(expectedDelaySeconds), message.NextAttemptOnUtc);
+    }
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(50)]
+    public void MarkFailed_NeverWaitsLongerThanTheMaximumDelay(int failures)
     {
         var message = NewMessage();
 
-        for (var i = 0; i < OutboxMessage.MaxAttempts - 1; i++)
+        for (var i = 0; i < failures; i++)
         {
-            message.MarkFailed("boom");
+            message.MarkFailed("boom", Now);
         }
 
-        Assert.True(message.CanRetry);
+        Assert.Equal(Now + OutboxMessage.MaxRetryDelay, message.NextAttemptOnUtc);
     }
 
     [Fact]
-    public void CanRetry_AtMaxAttempts_IsFalse()
+    public void CanRetry_AfterManyFailures_IsStillTrue()
     {
         var message = NewMessage();
 
-        for (var i = 0; i < OutboxMessage.MaxAttempts; i++)
+        for (var i = 0; i < 100; i++)
         {
-            message.MarkFailed("boom");
+            message.MarkFailed("RabbitMQ unavailable", Now);
         }
 
-        Assert.Equal(OutboxMessage.MaxAttempts, message.Attempts);
-        Assert.False(message.CanRetry);
+        Assert.True(message.CanRetry);
+        Assert.Null(message.ProcessedOnUtc);
+    }
+
+    [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public void MarkFailed_WithNonUtcTime_ThrowsAndChangesNothing(DateTimeKind kind)
+    {
+        var message = NewMessage();
+
+        Assert.Throws<ArgumentException>(() => message.MarkFailed("boom", NowAs(kind)));
+
+        Assert.Equal(0, message.Attempts);
+        Assert.Null(message.Error);
+        Assert.Null(message.NextAttemptOnUtc);
     }
 }

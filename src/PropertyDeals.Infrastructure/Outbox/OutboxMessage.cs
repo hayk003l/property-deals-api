@@ -4,9 +4,9 @@ namespace PropertyDeals.Infrastructure.Outbox;
 
 public class OutboxMessage
 {
-    public const int MaxAttempts = 5;
     public const int ErrorMaxLength = 2000;
     public const int TypeMaxLength = 200;
+    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
 
     public Guid Id { get; private set; }
     public string Type { get; private set; } = null!;
@@ -14,11 +14,12 @@ public class OutboxMessage
     public DateTime OccurredOnUtc { get; private set; }
     public DateTime? ProcessedOnUtc { get; private set; }
     public int Attempts { get; private set; }
-    public string? Error { get; private set; } = null;
+    public string? Error { get; private set; }
+    public DateTime? NextAttemptOnUtc { get; private set; }
 
     private OutboxMessage() { }
 
-    public bool CanRetry => ProcessedOnUtc is null && Attempts < MaxAttempts;
+    public bool CanRetry => ProcessedOnUtc is null;
 
     public static OutboxMessage Create(Guid id, string type, string payload, DateTime occurredOnUtc)
     {
@@ -57,12 +58,18 @@ public class OutboxMessage
         Error = null;
     }
 
-    public void MarkFailed(string error)
+    public void MarkFailed(string error, DateTime utcNow)
     {
+        EnsureUtc(utcNow);
+
         error = string.IsNullOrWhiteSpace(error) ? "Unknown error." : error.Trim();
         Error = error.Length > ErrorMaxLength ? error[..ErrorMaxLength] : error;
         Attempts++;
+        NextAttemptOnUtc = utcNow + RetryDelay(Attempts);
     }
+
+    public static TimeSpan RetryDelay(int attempts) =>
+        TimeSpan.FromSeconds(Math.Min(Math.Pow(2, attempts), MaxRetryDelay.TotalSeconds));
 
     private static void EnsureUtc(DateTime value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {

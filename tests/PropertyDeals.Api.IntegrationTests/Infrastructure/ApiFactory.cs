@@ -35,6 +35,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Storage:ServiceUrl", _localStack.GetConnectionString());
         builder.UseSetting("Storage:AccessKey", "test");
         builder.UseSetting("Storage:SecretKey", "test");
+        builder.UseSetting("Outbox:Enabled", "false");
+        builder.UseSetting("RabbitMq:HostName", "localhost");
+        builder.UseSetting("RabbitMq:UserName", "unused");
+        builder.UseSetting("RabbitMq:Password", "unused");
     }
 
     public async Task InitializeAsync()

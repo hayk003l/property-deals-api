@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using PropertyDeals.Application.Abstractions;
 using PropertyDeals.Infrastructure.Authentication;
+using PropertyDeals.Infrastructure.Messaging;
+using PropertyDeals.Infrastructure.Outbox;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Storage;
 
@@ -49,12 +51,31 @@ public static class DependencyInjection
             .Validate(o => (o.AccessKey == null) == (o.SecretKey == null),
                 "Storage:AccessKey and Storage:SecretKey must be set together.");
 
+        services.AddOptions<RabbitMqOptions>()
+            .Bind(configuration.GetSection(RabbitMqOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddOptions<OutboxOptions>()
+            .Bind(configuration.GetSection(OutboxOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddSingleton<ITokenService, TokenService>();
 
         services.AddSingleton(sp =>
             AmazonS3ClientFactory.Create(sp.GetRequiredService<IOptions<StorageOptions>>().Value));
 
         services.AddSingleton<IFileStorage, S3FileStorage>();
+
+        services.AddSingleton<IMessagePublisher, RabbitMqPublisher>();
+
+        services.AddScoped<OutboxProcessor>();
+
+        if (configuration.GetValue(OutboxOptions.SectionName + ":Enabled", true))
+        {
+            services.AddHostedService<OutboxBackgroundService>();
+        }
 
         return services;
     }
