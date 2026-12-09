@@ -11,6 +11,7 @@
   </Folder>
   <Folder Name="/src/4. Presentation/">
     <Project Path="src/PropertyDeals.API/PropertyDeals.API.csproj" />
+    <Project Path="src/PropertyDeals.NotificationWorker/PropertyDeals.NotificationWorker.csproj" />
   </Folder>
   <Folder Name="/src/5. Shared/">
     <Project Path="src/PropertyDeals.Contracts/PropertyDeals.Contracts.csproj" Id="5a175352-52f3-4db2-a19d-915ef14eb494" />
