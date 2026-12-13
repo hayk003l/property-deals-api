@@ -8,6 +8,8 @@ using Microsoft.IdentityModel.Tokens;
 using PropertyDeals.API.Authentication;
 using PropertyDeals.API.Authorization;
 using PropertyDeals.API.ErrorHandling;
+using PropertyDeals.API.Health;
+using PropertyDeals.API.Idempotency;
 using PropertyDeals.API.OpenApi;
 using PropertyDeals.Application;
 using PropertyDeals.Application.Abstractions;
@@ -94,6 +96,10 @@ builder.Services.AddAuthRateLimiting(configuration);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
+builder.Services.AddScoped<IdempotencyFilter>();
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<AppDbContext>("postgres", tags: [HealthEndpoints.ReadyTag]);
 
 var app = builder.Build();
 
@@ -128,6 +134,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();
+app.MapHealthEndpoints();
 
 app.Run();
 

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Worker">
+<Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <PropertyGroup>
     <UserSecretsId>dotnet-PropertyDeals.NotificationWorker-1b20f5f0-dc0b-4e43-9a8a-b3a38a05d3db</UserSecretsId>
@@ -9,8 +9,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.16" />
     <PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
     <PackageReference Include="StackExchange.Redis" Version="3.5.0" />
   </ItemGroup>

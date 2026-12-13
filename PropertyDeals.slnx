@@ -21,5 +21,6 @@
     <Project Path="tests/PropertyDeals.Application.Tests/PropertyDeals.Application.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Domain.Tests/PropertyDeals.Domain.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Infrastructure.Tests/PropertyDeals.Infrastructure.Tests.csproj" />
+    <Project Path="tests/PropertyDeals.NotificationWorker.Tests/PropertyDeals.NotificationWorker.Tests.csproj" />
   </Folder>
 </Solution>

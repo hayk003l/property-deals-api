@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PropertyDeals.API.Authorization;
+using PropertyDeals.API.Idempotency;
 using PropertyDeals.API.Models;
 using PropertyDeals.API.Models.Deals;
 using PropertyDeals.Application.Common.Paging;
@@ -56,6 +57,8 @@ public sealed class DealsController(ISender sender) : ControllerBase
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    [ServiceFilter<IdempotencyFilter>]
     public async Task<IActionResult> CreateDeal(CreateDealCommand command, CancellationToken cancellationToken)
     {
         var id = await sender.Send(command, cancellationToken);

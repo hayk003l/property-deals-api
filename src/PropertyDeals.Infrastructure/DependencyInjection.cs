@@ -3,11 +3,16 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using PropertyDeals.Application.Abstractions;
+using PropertyDeals.Application.Caching;
+using PropertyDeals.Application.Idempotency;
 using PropertyDeals.Infrastructure.Authentication;
+using PropertyDeals.Infrastructure.Caching;
+using PropertyDeals.Infrastructure.Idempotency;
 using PropertyDeals.Infrastructure.Messaging;
 using PropertyDeals.Infrastructure.Outbox;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Storage;
+using StackExchange.Redis;
 
 namespace PropertyDeals.Infrastructure;
 
@@ -75,6 +80,26 @@ public static class DependencyInjection
         if (configuration.GetValue(OutboxOptions.SectionName + ":Enabled", true))
         {
             services.AddHostedService<OutboxBackgroundService>();
+        }
+
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+        if (redisConnectionString is null)
+        {
+            services.AddSingleton<ICache, NoCache>();
+            services.AddSingleton<IIdempotencyStore, NoIdempotencyStore>();
+        }
+        else
+        {
+            var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
+            redisOptions.AbortOnConnectFail = false;
+            redisOptions.ConnectTimeout = 2000;
+            redisOptions.SyncTimeout = 500;
+            redisOptions.AsyncTimeout = 500;
+            redisOptions.BacklogPolicy = BacklogPolicy.FailFast;
+
+            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions));
+            services.AddSingleton<ICache, RedisCache>();
+            services.AddSingleton<IIdempotencyStore, RedisIdempotencyStore>();
         }
 
         return services;

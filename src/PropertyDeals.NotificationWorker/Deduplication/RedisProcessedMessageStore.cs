@@ -1,4 +1,3 @@
-
 using StackExchange.Redis;
 
 namespace PropertyDeals.NotificationWorker.Deduplication;
@@ -9,6 +8,7 @@ public sealed class RedisProcessedMessageStore(IConnectionMultiplexer redis) : I
 
     public async Task<bool> IsProcessedAsync(string messageId) =>
         await redis.GetDatabase().KeyExistsAsync(Key(messageId));
+
     public async Task MarkProcessedAsync(string messageId) =>
         await redis.GetDatabase().StringSetAsync(Key(messageId), "done", KeepFor);
 

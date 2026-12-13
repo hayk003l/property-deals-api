@@ -12,7 +12,6 @@ public sealed class OutboxProcessor(AppDbContext dbContext,
     IOptions<OutboxOptions> options,
     ILogger<OutboxProcessor> logger)
 {
-
     public async Task<int> ProcessBatchAsync(CancellationToken cancellationToken)
     {
         var utcNow = timeProvider.GetUtcNow().UtcDateTime;
@@ -20,12 +19,12 @@ public sealed class OutboxProcessor(AppDbContext dbContext,
 
         var batch = await dbContext.OutboxMessages
             .FromSql($"""
-        SELECT * FROM outbox_messages
-        WHERE processed_on_utc IS NULL AND (next_attempt_on_utc IS NULL OR next_attempt_on_utc <= {utcNow})
-        ORDER BY occurred_on_utc
-        LIMIT {options.Value.BatchSize}
-        FOR UPDATE SKIP LOCKED
-        """)
+                SELECT * FROM outbox_messages
+                WHERE processed_on_utc IS NULL AND (next_attempt_on_utc IS NULL OR next_attempt_on_utc <= {utcNow})
+                ORDER BY occurred_on_utc
+                LIMIT {options.Value.BatchSize}
+                FOR UPDATE SKIP LOCKED
+                """)
             .ToListAsync(cancellationToken);
 
         var count = 0;

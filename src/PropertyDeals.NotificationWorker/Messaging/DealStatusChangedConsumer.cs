@@ -46,7 +46,6 @@ public sealed class DealStatusChangedConsumer(
             catch (OperationCanceledException)
             {
             }
-
         }
     }
 
@@ -73,7 +72,7 @@ public sealed class DealStatusChangedConsumer(
             }
             catch (BrokerUnreachableException exception)
             {
-                logger.LogWarning(exception, "RabbitMq is not reachable; retrying in {Delay}", ConnectRetryDelay);
+                logger.LogWarning(exception, "RabbitMQ is not reachable; retrying in {Delay}.", ConnectRetryDelay);
                 await Task.Delay(ConnectRetryDelay, stoppingToken);
             }
         }
@@ -177,5 +176,4 @@ public sealed class DealStatusChangedConsumer(
         delivery.BasicProperties.Headers?.TryGetValue("x-delivery-count", out var count) == true && count is long value
             ? value
             : 0;
-
 }

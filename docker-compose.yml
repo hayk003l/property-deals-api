@@ -33,6 +33,10 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - localhost.localstack.cloud
 
   localstack-init:
     image: amazon/aws-cli:2.31.0
@@ -86,6 +90,74 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: src/PropertyDeals.API/Dockerfile
+      target: migrations
+    image: property-deals-migrations:local
+    container_name: property-deals-migrate
+    profiles: [app]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__PropertyDeals: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: src/PropertyDeals.API/Dockerfile
+      target: runtime
+    image: property-deals-api:local
+    container_name: property-deals-api
+    profiles: [app]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      localstack-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__PropertyDeals: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      ConnectionStrings__Redis: redis:6379
+      Jwt__SigningKey: ${JWT_SIGNING_KEY}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Storage__BucketName: ${S3_BUCKET:-property-deals-documents}
+      Storage__ServiceUrl: http://localhost.localstack.cloud:4566
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: src/PropertyDeals.NotificationWorker/Dockerfile
+    image: property-deals-worker:local
+    container_name: property-deals-worker
+    profiles: [app]
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Redis: redis:6379
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
     restart: unless-stopped
 
 volumes:

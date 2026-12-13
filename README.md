@@ -16,9 +16,16 @@ Api  ──►  Infrastructure  ──►  Application  ──►  Domain
 | Layer | Contains |
 |---|---|
 | **Domain** | Entities, value objects (`Money`, `Address`, `Email`), domain events, domain exceptions with stable error codes. References nothing. |
-| **Application** | Use cases as commands and queries (MediatR), one folder per use case with its validator, and the interfaces they need, such as `IAppDbContext`, `ICurrentUser` and `IFileStorage`. References only Domain. |
-| **Infrastructure** | EF Core with PostgreSQL, entity configurations, migrations, indexes, the transactional outbox, development seed data, password hashing, JWT creation and S3 file storage. Writes the activity log from domain events when changes are saved. |
-| **Api** | Versioned controllers, JWT bearer authentication, authorization policies, rate limiting, error handling (Problem Details), OpenAPI and Swagger UI. |
+| **Application** | Use cases as commands and queries (MediatR), one folder per use case with its validator, and the interfaces they need, such as `IAppDbContext`, `ICurrentUser`, `IFileStorage`, `ICache` and `IIdempotencyStore`. References only Domain. |
+| **Infrastructure** | EF Core with PostgreSQL, entity configurations, migrations, indexes, the transactional outbox and its RabbitMQ publisher, the Redis cache and idempotency store, development seed data, password hashing, JWT creation and S3 file storage. Writes the activity log and outbox messages from domain events when changes are saved. |
+| **Api** | Versioned controllers, JWT bearer authentication, authorization policies, rate limiting, the `Idempotency-Key` filter, error handling (Problem Details), OpenAPI and Swagger UI. |
+
+Two more projects sit beside the layers:
+
+| Project | Contains |
+|---|---|
+| **Contracts** | Integration events and messaging names shared by the API and the worker. References nothing. |
+| **NotificationWorker** | A separate process that consumes deal status changes from RabbitMQ and sends notifications (for now, a log line). |
 
 Every request goes through the same path:
 
@@ -34,6 +41,20 @@ Draft → Active → UnderContract → Closing → Closed
   (any status except Closed can move to Cancelled)
 ```
 
+A status change reaches other services through a transactional outbox:
+
+```
+PATCH /deals/{id}/status
+  └→ one transaction: deal row + activity log row + outbox row
+       └→ outbox job (every 2 s): publish to RabbitMQ, wait for the broker's confirm, mark the row sent
+            └→ exchange property-deals.events ─ deal.status_changed ─→ queue notifications.deal-status-changed
+                 └→ NotificationWorker: skip if already handled (Redis) → send → remember for 7 days → ack
+                      failing 6 times, or unreadable → notifications.deal-status-changed.dead-letter
+```
+
+If RabbitMQ is down, the outbox keeps the message and retries after 2, 4, 8 … seconds (at most 5 minutes) until it
+is delivered.
+
 ## Tech stack
 
 - .NET 10, ASP.NET Core, EF Core 10
@@ -44,23 +65,32 @@ Draft → Active → UnderContract → Closing → Closed
 - JWT bearer access tokens with rotating refresh tokens; passwords hashed with ASP.NET Core Identity's `PasswordHasher`
 - ASP.NET Core rate limiting on the authentication endpoints
 - Amazon S3 for documents through pre-signed URLs (AWS SDK for .NET); LocalStack 4.12 as local S3
-- xUnit; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL, LocalStack)
-- Planned: Redis, RabbitMQ, GitHub Actions, Terraform on AWS
+- Redis 7.4 (StackExchange.Redis) for the property cache, idempotency keys and the worker's duplicate check
+- RabbitMQ 4.1 (RabbitMQ.Client 7) with a transactional outbox, publisher confirms, quorum queues and a dead-letter queue
+- A .NET Worker Service for notifications
+- xUnit; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL, LocalStack, Redis, RabbitMQ)
+- Planned: GitHub Actions, Terraform on AWS
 
 ## Getting started
 
 Prerequisites: [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
-1. Create your local environment file and choose a password:
+1. Create your local environment file and choose the PostgreSQL and RabbitMQ passwords:
    ```
    cp .env.example .env
    ```
-2. Start PostgreSQL (port **5433**) and LocalStack, a local stand-in for S3 (port **4566**). A one-time
-   `localstack-init` container creates the private bucket `property-deals-documents` and then exits:
+2. Start the services:
    ```
    docker compose up -d
    ```
-   The S3 settings for LocalStack are in `appsettings.Development.json` and need no secrets.
+   | Service | Port | Notes |
+   |---|---|---|
+   | PostgreSQL | **5433** | |
+   | LocalStack (local S3) | **4566** | A one-time `localstack-init` container creates the private bucket `property-deals-documents` and exits |
+   | Redis | **6379** | |
+   | RabbitMQ | **5673**, management UI **15673** | Not the standard 5672/15672, which a local RabbitMQ service may already use; log in to the UI with the user and password from `.env` |
+
+   The LocalStack, Redis and RabbitMQ host settings are in `appsettings.Development.json` and need no secrets.
 3. Restore the local tools (`dotnet-ef`):
    ```
    dotnet tool restore
@@ -74,6 +104,11 @@ Prerequisites: [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker 
    ```
    dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 64 | tr -d '\n')" --project src/PropertyDeals.API
    ```
+   Store the RabbitMQ password from `.env` for both the API and the worker:
+   ```
+   dotnet user-secrets set "RabbitMq:Password" "<RABBITMQ_PASSWORD from .env>" --project src/PropertyDeals.API
+   dotnet user-secrets set "RabbitMq:Password" "<RABBITMQ_PASSWORD from .env>" --project src/PropertyDeals.NotificationWorker
+   ```
 5. Create the database schema:
    ```
    dotnet ef database update --project src/PropertyDeals.Infrastructure --startup-project src/PropertyDeals.API
@@ -82,6 +117,11 @@ Prerequisites: [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker 
    documents and activity history):
    ```
    dotnet run --project src/PropertyDeals.API
+   ```
+7. In a second terminal, run the notification worker. It creates its queues on startup and logs a line for every
+   deal status change:
+   ```
+   dotnet run --project src/PropertyDeals.NotificationWorker
    ```
 
 To start again from an empty database: `docker compose down -v`, then repeat steps 2, 5 and 6.
@@ -145,7 +185,7 @@ on the deal; "listing agent" means the agent who created it.
 | POST | `/properties` | agent, admin | 201 with `Location` |
 | GET | `/deals` | participant, admin | Only your deals (admins: all), with your role on each; filter by `status`; paged |
 | GET | `/deals/{id}` | participant, admin | Includes participants |
-| POST | `/deals` | agent | The creator becomes the listing agent; one open deal per property |
+| POST | `/deals` | agent | The creator becomes the listing agent; one open deal per property; accepts `Idempotency-Key` |
 | PATCH | `/deals/{id}/status` | listing agent | Change status; `closingDate` is required for `UnderContract` |
 | POST | `/deals/{id}/participants` | listing agent | Add a buyer agent, buyer or seller; 204 |
 | DELETE | `/deals/{id}/participants/{userId}` | listing agent | The listing agent cannot be removed |
@@ -176,6 +216,26 @@ Files never pass through the API. It hands out short-lived pre-signed URLs, and 
   `Content-Type` header is rejected by S3.
 - With curl, step 2 is `curl -X PUT -H "Content-Type: application/pdf" --data-binary @Offer.pdf "<uploadUrl>"`.
 
+### Idempotent deal creation
+
+`POST /deals` accepts an optional `Idempotency-Key` header, such as a new GUID per deal the client wants to
+create. Sending the same request again with the same key does not create a second deal:
+
+| Repeat request | Response |
+|---|---|
+| The first one succeeded | The saved response: same status, body and `Location`, plus `Idempotency-Replayed: true` |
+| The first one is still running | 409 `idempotency.in_progress` with `Retry-After: 1` |
+| Same key, different body | 422 `idempotency.key_reused` |
+| The first one failed | Runs normally; failed requests are not saved |
+
+Keys belong to the user who sent them, are 1–100 characters, and are kept for 24 hours.
+
+### Caching
+
+Property details are cached in Redis for 10 minutes and property lists for 2 minutes. Creating a property makes
+every cached list out of date at once, so a new property appears in the next list request. Deals are never cached,
+because each user sees different deals. If Redis is unavailable, requests go to the database as before.
+
 ### Errors
 
 Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details object with a stable `code`
@@ -194,11 +254,12 @@ that clients can rely on:
 
 | Status | When | Example `code` |
 |---|---|---|
-| 400 | Invalid input; `errors` lists messages per camelCase field; a file type that is not allowed; an uploaded file that is empty or over 10 MB | `validation.failed`, `domain.validation`, `document.invalid_size` |
+| 400 | Invalid input; `errors` lists messages per camelCase field; a file type that is not allowed; an uploaded file that is empty or over 10 MB; an invalid `Idempotency-Key` | `validation.failed`, `domain.validation`, `document.invalid_size`, `idempotency.invalid_key` |
 | 401 | Missing, invalid or expired access token; wrong login; unusable refresh token | `auth.invalid_credentials`, `auth.invalid_refresh_token` |
 | 403 | Your role does not allow the action, or you can see the deal but your role on it does not allow the change | `auth.forbidden`, `deal.forbidden`, `document.forbidden` |
 | 404 | The resource does not exist, **or** it is a deal you are not part of | `deal.not_found`, `document.not_found` |
-| 409 | A business rule, a duplicate, or a concurrent update | `deal.property_has_open_deal`, `deal.not_editable`, `document.not_uploaded`, `user.email_taken`, `conflict.concurrent_update` |
+| 409 | A business rule, a duplicate, a concurrent update, or a request with the same `Idempotency-Key` still running | `deal.property_has_open_deal`, `deal.not_editable`, `document.not_uploaded`, `user.email_taken`, `conflict.concurrent_update`, `idempotency.in_progress` |
+| 422 | An `Idempotency-Key` reused for a different request | `idempotency.key_reused` |
 | 429 | Too many requests to `/auth` | `auth.too_many_requests` |
 
 A deal you are not part of returns the same 404 as a deal that does not exist, so the API never confirms that
@@ -214,11 +275,12 @@ dotnet test PropertyDeals.slnx
 |---|---|---|
 | `PropertyDeals.Domain.Tests` | Entities, value objects, the deal state machine, error codes | nothing |
 | `PropertyDeals.Infrastructure.Tests` | Password hashing, JWT creation, the outbox | nothing |
-| `PropertyDeals.Application.Tests` | Auth and document handlers and validators, on EF Core's in-memory provider with a fake file storage | nothing |
-| `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules, S3 storage, and uploading and downloading documents through pre-signed URLs | Docker running |
+| `PropertyDeals.Application.Tests` | Auth and document handlers and validators, on EF Core's in-memory provider with a fake file storage; property cache keys | nothing |
+| `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules, S3 storage, documents through pre-signed URLs, property caching, `Idempotency-Key`, the RabbitMQ publisher, and a status change published exactly once while RabbitMQ is briefly down | Docker running |
+| `PropertyDeals.NotificationWorker.Tests` | The real consumer against RabbitMQ and Redis: one notification per message, duplicates skipped, retries, and dead-lettering | Docker running |
 
-The integration tests start their own PostgreSQL and LocalStack containers with Testcontainers and apply the
-migrations; they do not touch the development database or bucket.
+The integration and worker tests start their own PostgreSQL, LocalStack, Redis and RabbitMQ containers with
+Testcontainers and apply the migrations; they do not touch the development services.
 
 ## Status
 
@@ -228,7 +290,7 @@ migrations; they do not touch the development database or bucket.
 - [x] Phase 3 – Application layer and API
 - [x] Phase 4 – Authentication and authorization
 - [x] Phase 5 – Documents with S3
-- [ ] Phase 6 – Cache, events and idempotency
+- [x] Phase 6 – Cache, events and idempotency
 - [ ] Phase 7 – Testing and CI
 - [ ] Phase 8 – AWS infrastructure with Terraform
 - [ ] Phase 9 – Deployment and polish

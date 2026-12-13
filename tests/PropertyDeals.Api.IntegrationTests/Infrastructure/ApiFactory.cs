@@ -6,8 +6,10 @@ using Microsoft.Extensions.DependencyInjection;
 using PropertyDeals.API.Authorization;
 using PropertyDeals.Infrastructure.Persistence;
 using PropertyDeals.Infrastructure.Storage;
+using StackExchange.Redis;
 using Testcontainers.LocalStack;
 using Testcontainers.PostgreSql;
+using Testcontainers.Redis;
 
 namespace PropertyDeals.Api.IntegrationTests.Infrastructure;
 
@@ -23,12 +25,19 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         .WithEnvironment("S3_SKIP_SIGNATURE_VALIDATION", "0")
         .Build();
 
+    private readonly RedisContainer _redis = new RedisBuilder("redis:7.4-alpine").Build();
+
     public string ConnectionString => _postgres.GetConnectionString();
+
+    public string RedisConnectionString => _redis.GetConnectionString();
+
+    public IDatabase Redis => Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:PropertyDeals", ConnectionString);
+        builder.UseSetting("ConnectionStrings:Redis", RedisConnectionString);
         builder.UseSetting("Jwt:SigningKey", SigningKey);
         builder.UseSetting(AuthRateLimiting.PermitLimitKey, "1000");
         builder.UseSetting("Storage:BucketName", BucketName);
@@ -43,7 +52,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await Task.WhenAll(_postgres.StartAsync(), _localStack.StartAsync());
+        await Task.WhenAll(_postgres.StartAsync(), _localStack.StartAsync(), _redis.StartAsync());
 
         await using var scope = Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
@@ -55,6 +64,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await base.DisposeAsync();
         await _postgres.DisposeAsync();
         await _localStack.DisposeAsync();
+        await _redis.DisposeAsync();
     }
 }
 

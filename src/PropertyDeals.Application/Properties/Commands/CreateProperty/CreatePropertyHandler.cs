@@ -1,5 +1,6 @@
 using MediatR;
 using PropertyDeals.Application.Abstractions;
+using PropertyDeals.Application.Caching;
 using PropertyDeals.Domain.Entities;
 using PropertyDeals.Domain.ValueObjects;
 
@@ -7,7 +8,8 @@ namespace PropertyDeals.Application.Properties.Commands.CreateProperty;
 
 public sealed class CreatePropertyHandler(IAppDbContext dbContext,
     ICurrentUser currentUser,
-    TimeProvider timeProvider) : IRequestHandler<CreatePropertyCommand, int>
+    TimeProvider timeProvider,
+    ICache cache) :IRequestHandler<CreatePropertyCommand, int>
 {
     public async Task<int> Handle(CreatePropertyCommand request, CancellationToken cancellationToken)
     {
@@ -20,6 +22,8 @@ public sealed class CreatePropertyHandler(IAppDbContext dbContext,
 
         dbContext.Properties.Add(property);
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        await cache.IncrementVersionAsync(PropertyCacheKeys.ListVersion, cancellationToken);
 
         return property.Id;
     }

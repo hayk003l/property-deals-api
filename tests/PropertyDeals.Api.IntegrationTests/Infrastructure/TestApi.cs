@@ -76,9 +76,9 @@ public sealed class TestApi(WebApplicationFactory<Program> factory)
 
     public HttpClient ClientFor(TestUser user) => ClientWithToken(TokenFor(user));
 
-    public async Task<int> CreatePropertyAsync(TestUser agentOrAdmin)
+    public async Task<int> CreatePropertyAsync(TestUser agentOrAdmin, string city = "Oslo")
     {
-        var response = await ClientFor(agentOrAdmin).PostAsJsonAsync("/api/v1/properties", NewProperty(), Json);
+        var response = await ClientFor(agentOrAdmin).PostAsJsonAsync("/api/v1/properties", NewProperty(city), Json);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<IdResponse>(Json))!.Id;
     }
@@ -105,10 +105,10 @@ public sealed class TestApi(WebApplicationFactory<Program> factory)
         return (await response.Content.ReadFromJsonAsync<DealView>(Json))!;
     }
 
-    public static object NewProperty() => new
+    public static object NewProperty(string city = "Oslo") => new
     {
         street = "1 Integration Street",
-        city = "Oslo",
+        city,
         zipCode = "0150",
         country = "NO",
         type = PropertyTypeEnum.Apartment,
