@@ -47,9 +47,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         var written = await base.SaveChangesAsync(cancellationToken);
 
         var logs = domainEvents.Select(ActivityLogMapper.Map).OfType<ActivityLog>().ToList();
-        if (logs.Count > 0)
+        var messages = domainEvents.Select(OutboxMessageMapper.Map).OfType<OutboxMessage>().ToList();
+
+        if (logs.Count > 0 || messages.Count > 0)
         {
             ActivityLogs.AddRange(logs);
+            OutboxMessages.AddRange(messages);
             written += await base.SaveChangesAsync(cancellationToken);
         }
 

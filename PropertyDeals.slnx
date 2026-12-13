@@ -11,11 +11,16 @@
   </Folder>
   <Folder Name="/src/4. Presentation/">
     <Project Path="src/PropertyDeals.API/PropertyDeals.API.csproj" />
+    <Project Path="src/PropertyDeals.NotificationWorker/PropertyDeals.NotificationWorker.csproj" />
+  </Folder>
+  <Folder Name="/src/5. Shared/">
+    <Project Path="src/PropertyDeals.Contracts/PropertyDeals.Contracts.csproj" Id="5a175352-52f3-4db2-a19d-915ef14eb494" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PropertyDeals.Api.IntegrationTests/PropertyDeals.Api.IntegrationTests.csproj" />
     <Project Path="tests/PropertyDeals.Application.Tests/PropertyDeals.Application.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Domain.Tests/PropertyDeals.Domain.Tests.csproj" />
     <Project Path="tests/PropertyDeals.Infrastructure.Tests/PropertyDeals.Infrastructure.Tests.csproj" />
+    <Project Path="tests/PropertyDeals.NotificationWorker.Tests/PropertyDeals.NotificationWorker.Tests.csproj" />
   </Folder>
 </Solution>

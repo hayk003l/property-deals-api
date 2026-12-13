@@ -18,6 +18,6 @@ public class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage
 
         builder.Property(o => o.Payload).HasColumnType("jsonb");
 
-        builder.HasIndex(o => o.OccurredOnUtc).HasFilter("processed_on_utc IS NULL");
+        builder.HasIndex(o => new { o.NextAttemptOnUtc, o.OccurredOnUtc }).HasFilter("processed_on_utc IS NULL");
     }
 }
