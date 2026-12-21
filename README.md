@@ -1,5 +1,7 @@
 # Property Deals API
 
+![CI](https://github.com/hayk003l/property-deals-api/actions/workflows/ci.yml/badge.svg)
+
 A production-style ASP.NET Core API for real estate transactions ("deals"), from listing to closing: properties,
 deal participants with roles, documents, status changes and a full activity history. It will be deployed to AWS
 with least-privilege access: IAM roles instead of static keys, temporary STS credentials, and every resource
@@ -68,8 +70,10 @@ is delivered.
 - Redis 7.4 (StackExchange.Redis) for the property cache, idempotency keys and the worker's duplicate check
 - RabbitMQ 4.1 (RabbitMQ.Client 7) with a transactional outbox, publisher confirms, quorum queues and a dead-letter queue
 - A .NET Worker Service for notifications
-- xUnit; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL, LocalStack, Redis, RabbitMQ)
-- Planned: GitHub Actions, Terraform on AWS
+- xUnit and Moq; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL, LocalStack, Redis, RabbitMQ)
+- Docker: multi-stage Alpine images running as a non-root user; EF Core migration bundle; the whole system in Docker Compose
+- GitHub Actions: build, test and build the images on every push and pull request
+- Terraform on AWS: VPC, EC2, RDS PostgreSQL, S3, ECR, SSM Parameter Store, CloudWatch Logs, CloudTrail, IAM roles with GitHub OIDC
 
 ## Getting started
 
@@ -136,9 +140,37 @@ store it in user secrets:
 dotnet user-secrets set "MediatR:LicenseKey" "<your key>" --project src/PropertyDeals.API
 ```
 
+## Running the whole system in Docker
+
+No .NET SDK is needed for this, only Docker. In `.env`, set `JWT_SIGNING_KEY` to a random value of at least 64
+characters (Git Bash: `openssl rand -base64 64 | tr -d '\n'`), then:
+```
+docker compose --profile app up -d --build
+```
+
+This builds the images and starts everything in order:
+
+| Service | What it does |
+|---|---|
+| `postgres`, `localstack`, `redis`, `rabbitmq` | The dependencies, as in Getting started |
+| `localstack-init` | Creates the bucket, then exits |
+| `migrate` | Applies the database migrations with an EF Core migration bundle, then exits; the API starts only if it succeeds |
+| `api` | The API on **http://localhost:8080** (Swagger at `/swagger`), in Development mode with demo data |
+| `worker` | The notification worker; `docker compose logs -f worker` shows a line for every status change |
+
+- If port 8080 is taken on your machine, set `API_PORT` in `.env` (for example `API_PORT=8081`).
+- `docker compose --profile app ps` shows `api` as `healthy` once it answers. The API has two health endpoints
+  without authentication: `/health/live` (the process answers) and `/health/ready` (it can reach PostgreSQL).
+- Pre-signed document URLs point to `http://localhost.localstack.cloud:4566`, a name that resolves to your own
+  machine and, inside Compose, to the LocalStack container, so the same URL works for the API and your browser.
+- Stop the API and the worker with `docker compose --profile app stop api worker`, or everything with
+  `docker compose --profile app down`. `docker compose up -d` without the profile still starts only the dependencies,
+  for running the API from your IDE.
+
 ## Trying the API
 
-With the API running in Development, open **http://localhost:5030/swagger**.
+With the API running in Development, open **http://localhost:5030/swagger** (or **http://localhost:8080/swagger**
+when it runs in Docker).
 
 1. Call `POST /api/v1/auth/login` with a seeded user. Every seeded user has the password `Password123!`:
 
@@ -275,12 +307,78 @@ dotnet test PropertyDeals.slnx
 |---|---|---|
 | `PropertyDeals.Domain.Tests` | Entities, value objects, the deal state machine, error codes | nothing |
 | `PropertyDeals.Infrastructure.Tests` | Password hashing, JWT creation, the outbox | nothing |
-| `PropertyDeals.Application.Tests` | Auth and document handlers and validators, on EF Core's in-memory provider with a fake file storage; property cache keys | nothing |
+| `PropertyDeals.Application.Tests` | Every handler and validator. Moq stands in for the current user, the cache and file storage. Commands run on EF Core's in-memory provider, so the tests also see the activity log and outbox rows they write; queries that read property addresses run on a mocked `IAppDbContext` (MockQueryable). Property cache keys | nothing |
 | `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules, S3 storage, documents through pre-signed URLs, property caching, `Idempotency-Key`, the RabbitMQ publisher, and a status change published exactly once while RabbitMQ is briefly down | Docker running |
 | `PropertyDeals.NotificationWorker.Tests` | The real consumer against RabbitMQ and Redis: one notification per message, duplicates skipped, retries, and dead-lettering | Docker running |
 
 The integration and worker tests start their own PostgreSQL, LocalStack, Redis and RabbitMQ containers with
 Testcontainers and apply the migrations; they do not touch the development services.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to any branch and on every pull request:
+
+| Job | Steps |
+|---|---|
+| `build-and-test` | Restore (fails if a package has a known vulnerability), build in Release (warnings are errors), run all five test projects; the `.trx` results are uploaded as the `test-results` artifact, also when tests fail |
+| `docker-images` | Runs only if `build-and-test` passed; builds the API, migrations and worker images without pushing them |
+
+The workflow's token can only read the repository. A ruleset on `main` requires a pull request and both checks to
+pass, so a failing test blocks the merge.
+
+## Infrastructure on AWS
+
+Everything in AWS is created by Terraform in `infra/`; nothing is created by hand in the console. The account is in
+`eu-north-1` (Stockholm).
+
+```
+eu-north-1
+├── VPC 10.20.0.0/16
+│   ├── public subnet  ── EC2 t3.small (Docker: API, worker, Redis, RabbitMQ) + Elastic IP     [demo only]
+│   │                     security group: in 443/80 from anywhere, no 22; out 443/80, 5432 to the database
+│   └── private subnets (2 zones, no internet route) ── RDS PostgreSQL 17, encrypted, not public   [demo only]
+│                         security group: in 5432 from the app security group only; no outbound
+├── S3: documents (private, encrypted, TLS only) · Terraform state · CloudTrail logs
+├── ECR: property-deals/api, property-deals/migrations, property-deals/worker (immutable tags, scan on push)
+├── SSM Parameter Store /property-deals/*: database passwords, JWT key, RabbitMQ password (SecureString)
+├── CloudWatch Logs: /property-deals/api, /property-deals/worker (14 days)
+└── CloudTrail: all regions, log file validation, own bucket
+```
+
+| Folder | Contains | Lifetime |
+|---|---|---|
+| `infra/bootstrap` | The Terraform state bucket and CloudTrail | Created once and kept; the state bucket cannot be destroyed by Terraform |
+| `infra/main` | Network, documents bucket, ECR, secrets, log groups, IAM roles, and the demo-only instance and database | `terraform destroy` removes it completely; `terraform apply` rebuilds it from zero |
+| `infra/modules` | `network`, `documents-bucket`, `registry`, `secrets`, `database`, `app-server`, `github-deploy-role` | Used by `infra/main` |
+
+### Access without long-lived keys
+
+There are no IAM users and no access keys in the account. Every identity gets temporary STS credentials:
+
+| Identity | How it gets credentials | Allowed (and nothing else) |
+|---|---|---|
+| Root user | — | Has no password and no keys; root sign-in is switched off for the account |
+| You | AWS sign-in with MFA, then `aws login`; Terraform uses the same session | The account's full-access role, inside the organization's guardrails (only allowed regions) |
+| EC2 instance role | Instance profile; IMDSv2 only | S3 get/put/delete on `documents/deals/*`; read SSM parameters under `/property-deals`; pull from the 3 ECR repositories; write to the 2 log groups; the SSM agent's own actions for Run Command and Session Manager |
+| GitHub Actions deploy role | OIDC; only for `repo:hayk003l/property-deals-api:ref:refs/heads/main`, sessions of at most 1 hour | Push to the 3 ECR repositories; `ssm:SendCommand` with `AWS-RunShellScript` only on instances tagged `App=property-deals`; read the command results |
+
+Guardrails: buckets block all public access and deny requests without TLS; storage, the database and the
+instance disk are encrypted; the instance has no SSH port and no key pair (shell access is through SSM); the
+monthly spend limit is 20 USD with alerts and automatic cost controls.
+
+### Running a demo
+
+The instance and the database are billed by the hour, so they exist only during a demo:
+```
+aws login --profile property-deals
+$env:AWS_PROFILE = "property-deals"
+cd infra/main
+terraform apply -var demo_enabled=true    # about 6 minutes, mostly the database
+terraform apply                           # afterwards: removes the instance, its IP and the database
+```
+Each demo starts with an empty database. Everything else (secrets, repositories, log groups, roles) stays and costs
+almost nothing. The first setup of a new account is `infra/bootstrap` (`terraform init`, `terraform apply`), then
+`infra/main`.
 
 ## Status
 
@@ -292,7 +390,7 @@ Testcontainers and apply the migrations; they do not touch the development servi
 - [x] Phase 5 – Documents with S3
 - [x] Phase 6 – Cache, events and idempotency
 - [ ] Phase 7 – Testing and CI
-- [ ] Phase 8 – AWS infrastructure with Terraform
+- [x] Phase 8 – AWS infrastructure with Terraform
 - [ ] Phase 9 – Deployment and polish
 
 ## Decisions
