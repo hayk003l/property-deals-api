@@ -531,9 +531,9 @@ v1 is built to be cheap (one small instance, only while demoing) and easy to exp
 - [x] Phase 4 – Authentication and authorization
 - [x] Phase 5 – Documents with S3
 - [x] Phase 6 – Cache, events and idempotency
-- [ ] Phase 7 – Testing and CI
+- [x] Phase 7 – Testing and CI
 - [x] Phase 8 – AWS infrastructure with Terraform
-- [ ] Phase 9 – Deployment and polish
+- [x] Phase 9 – Deployment and polish
 
 ## Decisions
 
