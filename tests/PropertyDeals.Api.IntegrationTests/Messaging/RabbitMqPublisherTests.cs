@@ -84,7 +84,7 @@ public sealed class RabbitMqPublisherTests(RabbitMqFixture rabbitMq) : IClassFix
     }
 
     [Fact]
-    public async Task Publish_DeliversPersistentJsonMessageWithItsIdAndType()
+    public async Task Publish_DeliversPersistentJsonMessageWithItsIdTypeAndCorrelationId()
     {
         var routingKey = $"test.{Guid.NewGuid():N}";
         var (connection, channel, queue) = await BindQueueAsync(routingKey);
@@ -92,11 +92,12 @@ public sealed class RabbitMqPublisherTests(RabbitMqFixture rabbitMq) : IClassFix
         var messageId = Guid.NewGuid();
         const string payload = "{\"dealId\":7}";
 
-        await publisher.PublishAsync(messageId, routingKey, payload, OccurredOnUtc, CancellationToken.None);
+        await publisher.PublishAsync(messageId, routingKey, payload, OccurredOnUtc, "request-7", CancellationToken.None);
 
         var message = await WaitForMessageAsync(channel, queue);
         Assert.Equal(payload, Encoding.UTF8.GetString(message.Body.Span));
         Assert.Equal(messageId.ToString(), message.BasicProperties.MessageId);
+        Assert.Equal("request-7", message.BasicProperties.CorrelationId);
         Assert.Equal(routingKey, message.BasicProperties.Type);
         Assert.Equal("application/json", message.BasicProperties.ContentType);
         Assert.Equal(DeliveryModes.Persistent, message.BasicProperties.DeliveryMode);
@@ -113,7 +114,7 @@ public sealed class RabbitMqPublisherTests(RabbitMqFixture rabbitMq) : IClassFix
         await using var publisher = NewPublisher();
 
         await Assert.ThrowsAnyAsync<PublishException>(() =>
-            publisher.PublishAsync(Guid.NewGuid(), $"nobody.listens.{Guid.NewGuid():N}", "{}", OccurredOnUtc, CancellationToken.None));
+            publisher.PublishAsync(Guid.NewGuid(), $"nobody.listens.{Guid.NewGuid():N}", "{}", OccurredOnUtc, null, CancellationToken.None));
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public sealed class RabbitMqPublisherTests(RabbitMqFixture rabbitMq) : IClassFix
         });
 
         await Assert.ThrowsAsync<BrokerUnreachableException>(() =>
-            publisher.PublishAsync(Guid.NewGuid(), "any", "{}", OccurredOnUtc, CancellationToken.None));
+            publisher.PublishAsync(Guid.NewGuid(), "any", "{}", OccurredOnUtc, null, CancellationToken.None));
     }
 
     [Fact]
@@ -137,17 +138,17 @@ public sealed class RabbitMqPublisherTests(RabbitMqFixture rabbitMq) : IClassFix
     {
         var routingKey = $"test.{Guid.NewGuid():N}";
         await using var publisher = NewPublisher();
-        await publisher.PublishAsync(Guid.NewGuid(), "warm.up." + Guid.NewGuid().ToString("N"), "{}", OccurredOnUtc, CancellationToken.None)
+        await publisher.PublishAsync(Guid.NewGuid(), "warm.up." + Guid.NewGuid().ToString("N"), "{}", OccurredOnUtc, null, CancellationToken.None)
             .ContinueWith(_ => { });
 
         await rabbitMq.CloseClientConnectionsAsync();
         var (connection, channel, queue) = await BindQueueAsync(routingKey);
 
         var firstTry = await Record.ExceptionAsync(() =>
-            publisher.PublishAsync(Guid.NewGuid(), routingKey, "{\"try\":1}", OccurredOnUtc, CancellationToken.None));
+            publisher.PublishAsync(Guid.NewGuid(), routingKey, "{\"try\":1}", OccurredOnUtc, null, CancellationToken.None));
         if (firstTry is not null)
         {
-            await publisher.PublishAsync(Guid.NewGuid(), routingKey, "{\"try\":2}", OccurredOnUtc, CancellationToken.None);
+            await publisher.PublishAsync(Guid.NewGuid(), routingKey, "{\"try\":2}", OccurredOnUtc, null, CancellationToken.None);
         }
 
         var message = await WaitForMessageAsync(channel, queue);

@@ -28,6 +28,33 @@ public class OutboxMessageTests
         Assert.Equal(0, message.Attempts);
         Assert.Null(message.Error);
         Assert.True(message.CanRetry);
+        Assert.Null(message.CorrelationId);
+    }
+
+    [Fact]
+    public void Create_WithACorrelationId_KeepsIt()
+    {
+        var message = OutboxMessage.Create(Guid.NewGuid(), Type, Payload, Now, "request-1");
+
+        Assert.Equal("request-1", message.CorrelationId);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Create_WithABlankCorrelationId_StoresNull(string correlationId)
+    {
+        var message = OutboxMessage.Create(Guid.NewGuid(), Type, Payload, Now, correlationId);
+
+        Assert.Null(message.CorrelationId);
+    }
+
+    [Fact]
+    public void Create_WithATooLongCorrelationId_Throws()
+    {
+        var correlationId = new string('a', OutboxMessage.CorrelationIdMaxLength + 1);
+
+        Assert.Throws<ArgumentException>(() => OutboxMessage.Create(Guid.NewGuid(), Type, Payload, Now, correlationId));
     }
 
     [Fact]

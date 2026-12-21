@@ -15,6 +15,7 @@ public class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage
 
         builder.Property(o => o.Error).HasMaxLength(OutboxMessage.ErrorMaxLength);
         builder.Property(o => o.Type).HasMaxLength(OutboxMessage.TypeMaxLength);
+        builder.Property(o => o.CorrelationId).HasMaxLength(OutboxMessage.CorrelationIdMaxLength);
 
         builder.Property(o => o.Payload).HasColumnType("jsonb");
 

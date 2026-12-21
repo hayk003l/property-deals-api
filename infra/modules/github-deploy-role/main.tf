@@ -64,6 +64,12 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
+    sid       = "FindAppInstances"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+
+  statement {
     sid       = "RunCommandOnAppInstances"
     actions   = ["ssm:SendCommand"]
     resources = ["arn:aws:ec2:${local.region}:${local.account_id}:instance/*"]

@@ -6,6 +6,7 @@ public class OutboxMessage
 {
     public const int ErrorMaxLength = 2000;
     public const int TypeMaxLength = 200;
+    public const int CorrelationIdMaxLength = 64;
     public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
 
     public Guid Id { get; private set; }
@@ -16,12 +17,13 @@ public class OutboxMessage
     public int Attempts { get; private set; }
     public string? Error { get; private set; }
     public DateTime? NextAttemptOnUtc { get; private set; }
+    public string? CorrelationId { get; private set; }
 
     private OutboxMessage() { }
 
     public bool CanRetry => ProcessedOnUtc is null;
 
-    public static OutboxMessage Create(Guid id, string type, string payload, DateTime occurredOnUtc)
+    public static OutboxMessage Create(Guid id, string type, string payload, DateTime occurredOnUtc, string? correlationId = null)
     {
         EnsureUtc(occurredOnUtc);
 
@@ -47,7 +49,19 @@ public class OutboxMessage
             throw new ArgumentException("Payload cannot be empty or whitespace.", nameof(payload));
         }
 
-        return new OutboxMessage { Id = id, Type = type, Payload = payload, OccurredOnUtc = occurredOnUtc };
+        if (correlationId is { Length: > CorrelationIdMaxLength })
+        {
+            throw new ArgumentException($"CorrelationId cannot be longer than {CorrelationIdMaxLength} characters.", nameof(correlationId));
+        }
+
+        return new OutboxMessage
+        {
+            Id = id,
+            Type = type,
+            Payload = payload,
+            OccurredOnUtc = occurredOnUtc,
+            CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? null : correlationId
+        };
     }
 
     public void MarkProcessed(DateTime utcNow)

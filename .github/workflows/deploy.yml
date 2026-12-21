@@ -1,0 +1,114 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  images:
+    name: push-images
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.IMAGE_TAG }}
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Sign in to ECR
+        id: ecr
+        run: |
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+
+      - name: Find images that are not pushed yet
+        id: missing
+        run: |
+          for image in api migrations worker; do
+            found="$(aws ecr batch-get-image --repository-name "property-deals/$image" \
+              --image-ids imageTag="$IMAGE_TAG" --query 'length(images)' --output text)"
+            if [ "$found" = "0" ]; then echo "$image=true" >> "$GITHUB_OUTPUT"; fi
+          done
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Push API image
+        if: steps.missing.outputs.api == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: src/PropertyDeals.API/Dockerfile
+          target: runtime
+          push: true
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/property-deals/api:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=api
+
+      - name: Push migrations image
+        if: steps.missing.outputs.migrations == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: src/PropertyDeals.API/Dockerfile
+          target: migrations
+          push: true
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/property-deals/migrations:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=migrations
+
+      - name: Push worker image
+        if: steps.missing.outputs.worker == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: src/PropertyDeals.NotificationWorker/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/property-deals/worker:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=worker
+
+  deploy:
+    name: deploy
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.IMAGE_TAG }}
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy to the app server
+        run: bash deploy/send-deploy.sh "$IMAGE_TAG"
