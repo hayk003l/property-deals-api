@@ -5,6 +5,12 @@ module "documents" {
   cors_allowed_origins = var.document_cors_allowed_origins
 }
 
+resource "aws_ssm_parameter" "documents_bucket" {
+  name  = "${local.parameter_prefix}/storage/documents-bucket"
+  type  = "String"
+  value = module.documents.bucket_name
+}
+
 module "registry" {
   source = "../modules/registry"
 

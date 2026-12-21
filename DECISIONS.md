@@ -302,3 +302,44 @@ The plan had a one-time step creating a migrator user that owns the schema and a
 
 ### "Done when" was tested by destroying and rebuilding
 `terraform destroy` of `infra/main` removed all 51 resources, and AWS was checked to contain nothing from it, only the bootstrap stack. `terraform apply -var demo_enabled=true` then rebuilt all 56 resources from zero, a second plan showed no changes, and the same checks from inside the new instance passed.
+
+## Phase 9 – Deployment and polish
+
+### Deploy after CI passes on `main`, with `workflow_run`
+`deploy.yml` starts when the CI workflow finishes on `main` and only if it succeeded, so it never repeats the tests and never deploys a red build. Running on the default branch keeps the OIDC subject `ref:refs/heads/main`, which is the only one the AWS role trusts. The alternative, one workflow that calls CI and then deploys, would run the tests twice on every merge. A manual run from the Actions tab redeploys the current `main`.
+
+### Images are tagged with the commit SHA and pushed only once
+Tags in ECR are immutable, so `latest` cannot be used, and a SHA tells exactly which code is running. Before building, the workflow asks ECR (`BatchGetImage`, which the role already has) whether the tag exists, so re-running a deploy does not fail on an immutable tag. Build provenance attestations are off so each tag is one plain image manifest.
+
+### The deploy runs through SSM Run Command, not SSH
+There is no port 22 and no key pair. The workflow finds the instance by its `App` tag, then sends `AWS-RunShellScript` with the four files from `deploy/` packed into the command (a few KB, base64), so the instance needs no Git access and no extra S3 bucket. The role gained one read-only permission, `ec2:DescribeInstances`, to find the instance. When the demo is off, the workflow pushes the images and stops successfully. The same script, `deploy/send-deploy.sh`, runs from a laptop.
+
+### Secrets reach the containers from Parameter Store at deploy time, not from a file
+`deploy.sh` reads everything under `/property-deals` with the instance role and passes the values to Docker Compose as environment variables of that one process. Nothing is written to disk, and nothing secret is in the repository or in GitHub. The alternative, reading Parameter Store from the app with `Amazon.Extensions.Configuration.SystemsManager`, would cover the .NET apps but not RabbitMQ or `psql`, which also need passwords; one mechanism for everything is simpler. Settings that are not secret, such as the database host and the bucket name, are String parameters in the same path, so Terraform stays the only source.
+
+### Three database users: admin, migrator, app
+A `db-init` container connects as the RDS admin and creates `property_deals_migrator` (owns the schema, runs the migration bundle) and `property_deals_app` (only `SELECT`, `INSERT`, `UPDATE`, `DELETE`, through default privileges). It runs on every deploy and also resets both passwords to the values in Parameter Store, so it is safe to repeat. A bug or SQL injection in the API therefore cannot drop or alter tables. The connection uses `SSL Mode=Require`: encrypted, but without checking the certificate; `VerifyFull` with the RDS CA bundle is a v2 item.
+
+### HTTPS with Caddy and an `sslip.io` name
+Let's Encrypt only issues normal certificates for domain names, and the Elastic IP changes with every demo. `sslip.io` resolves names such as `13-48-0-10.sslip.io` to that IP, so Caddy can get a certificate through the HTTP-01 challenge with no domain to buy and no DNS to manage. Let's Encrypt has raised `sslip.io`'s rate limit, and `nip.io` is a drop-in fallback. Caddy renews the certificate itself; Nginx with certbot needs more parts. A real domain in Route 53 with an ALB and ACM is the v2 setup. The API is not published on a host port, so the only way in is through Caddy, and `ASPNETCORE_FORWARDEDHEADERS_ENABLED` makes it see the client's IP and `https`.
+
+### Redis and RabbitMQ run as containers next to the API
+ElastiCache and Amazon MQ would cost more per hour than the instance and the database together. On a demo instance that lives for a few hours, containers with Docker volumes are enough. The outbox and the worker's duplicate check already make messaging safe across restarts. RabbitMQ reads `RABBITMQ_DEFAULT_PASS` only when its volume is new, so each deploy also sets the password from Parameter Store with `rabbitmqctl change_password`; a changed parameter cannot lock the API and the worker out.
+
+### Logs: the built-in JSON formatter and Docker's `awslogs` driver
+Outside Development the console logs are one JSON object per line with scopes included; this is the built-in formatter, so Serilog is not needed. Docker sends each container's output to CloudWatch with the instance role, so the apps know nothing about CloudWatch and there is no agent to install. The API and the migration jobs log to `/property-deals/api`, the worker to `/property-deals/worker`, and Caddy, Redis and RabbitMQ to a new `/property-deals/platform` group; each container has its own stream.
+
+### A correlation ID from the request to the worker
+The middleware accepts a client's `X-Correlation-Id` only if it is 1–64 safe characters (letters, digits, `.`, `_`, `-`), because it is echoed in a header and written to logs; otherwise it creates one. It is returned in the response header and in Problem Details, and is a logging scope for the whole request. The outbox row stores it, the publisher sets it as the AMQP `correlation_id`, and the worker opens a logging scope with it, so one CloudWatch search finds the request, the publish and the notification. W3C trace context with OpenTelemetry does the same across services and is the v2 path; a plain header is easier to see and test now.
+
+### The demo seeds the same fake data as Development
+A new database for each demo would otherwise be empty, and registration only creates clients, who cannot create properties or deals. `DemoData:Seed` runs the existing seeder once on an empty database; the data and its well-known password are fake and are deleted with the database. Swagger UI is also turned on for the demo through `OpenApi:Enabled`; both settings are off by default.
+
+### Npgsql's GSS encryption attempt is turned off
+Npgsql 8 and later first tries Kerberos (GSS) encryption on Linux. The Alpine images have no Kerberos library, so every connection logged `Error loading shared library libgssapi_krb5.so.2` before falling back to TLS. Kerberos is not used here, so both connection strings set `GSS Encryption Mode=Disable` instead of adding `krb5-libs` to the images.
+
+### The deploy removes only our previous release images
+Docker's `image prune --filter until=…` looks at when an image was built, not when it was last used, so it removed the PostgreSQL client image after every deploy. The deploy now removes only images from our ECR registry whose tag is not the one just deployed, plus dangling layers; the four base images stay cached.
+
+### "Done when" was tested on AWS before the first merge
+With the demo on, the same `send-deploy.sh` that the workflow runs deployed test images from a laptop through SSM, three times: the first run, and two re-deploys over a running system. Checked from outside: a Let's Encrypt certificate for `<ip>.sslip.io`, HTTP redirected to HTTPS, `/health/ready` and Swagger answering, and login, property and deal creation, a status change, and a document uploaded to and downloaded from S3 through pre-signed URLs. One correlation ID was found in CloudWatch in the API's and the worker's logs. As `property_deals_app`, `DROP TABLE` and `CREATE TABLE` were refused, the tables belong to `property_deals_migrator`, and the connection used SSL. Two problems were found and fixed: the RDS admin is not a superuser, so `db-init` may not set `NOSUPERUSER` on roles, and the image clean-up above. Run Command also returned `AccessDenied` for every command when the CLI sign-in session was older than the role's 12-hour maximum, even though other API calls still worked; a new `aws login` fixed it. The GitHub path is tested by the first merge to `main`.

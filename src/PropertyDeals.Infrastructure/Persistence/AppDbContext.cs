@@ -6,7 +6,8 @@ using PropertyDeals.Infrastructure.Outbox;
 
 namespace PropertyDeals.Infrastructure.Persistence;
 
-public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IAppDbContext
+public class AppDbContext(DbContextOptions<AppDbContext> options, ICorrelationContext? correlation = null)
+    : DbContext(options), IAppDbContext
 {
     public DbSet<User> Users => Set<User>();
 
@@ -47,7 +48,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         var written = await base.SaveChangesAsync(cancellationToken);
 
         var logs = domainEvents.Select(ActivityLogMapper.Map).OfType<ActivityLog>().ToList();
-        var messages = domainEvents.Select(OutboxMessageMapper.Map).OfType<OutboxMessage>().ToList();
+        var messages = domainEvents.Select(e => OutboxMessageMapper.Map(e, correlation?.CorrelationId)).OfType<OutboxMessage>().ToList();
 
         if (logs.Count > 0 || messages.Count > 0)
         {

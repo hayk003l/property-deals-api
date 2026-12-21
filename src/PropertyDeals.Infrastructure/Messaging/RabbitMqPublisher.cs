@@ -22,11 +22,13 @@ public sealed class RabbitMqPublisher(IOptions<RabbitMqOptions> options, ILogger
         string type,
         string payload,
         DateTime occurredOnUtc,
+        string? correlationId,
         CancellationToken cancellationToken)
     {
         var properties = new BasicProperties
         {
             MessageId = messageId.ToString(),
+            CorrelationId = correlationId,
             Type = type,
             ContentType = "application/json",
             DeliveryMode = DeliveryModes.Persistent,

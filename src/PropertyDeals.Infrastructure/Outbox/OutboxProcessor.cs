@@ -31,9 +31,12 @@ public sealed class OutboxProcessor(AppDbContext dbContext,
 
         foreach (var message in batch)
         {
+            using var scope = logger.BeginScope("CorrelationId:{CorrelationId}", message.CorrelationId);
+
             try
             {
-                await publisher.PublishAsync(message.Id, message.Type, message.Payload, message.OccurredOnUtc, cancellationToken);
+                await publisher.PublishAsync(message.Id, message.Type, message.Payload, message.OccurredOnUtc,
+                    message.CorrelationId, cancellationToken);
                 message.MarkProcessed(utcNow);
                 count++;
             }

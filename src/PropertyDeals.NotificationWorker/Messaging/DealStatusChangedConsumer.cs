@@ -127,6 +127,8 @@ public sealed class DealStatusChangedConsumer(
 
     private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs delivery)
     {
+        using var scope = logger.BeginScope("CorrelationId:{CorrelationId}", delivery.BasicProperties.CorrelationId);
+
         var messageId = delivery.BasicProperties.MessageId;
         var statusChanged = TryRead(delivery);
 

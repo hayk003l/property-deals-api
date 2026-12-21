@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using PropertyDeals.API.Authentication;
 using PropertyDeals.API.Authorization;
+using PropertyDeals.API.Correlation;
 using PropertyDeals.API.ErrorHandling;
 using PropertyDeals.API.Health;
 using PropertyDeals.API.Idempotency;
@@ -41,7 +42,12 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddApplication(configuration["MediatR:LicenseKey"]);
 builder.Services.AddInfrastructure(configuration, builder.Environment.IsDevelopment());
 
-builder.Services.AddProblemDetails();
+builder.Services.AddScoped<CorrelationContext>();
+builder.Services.AddScoped<ICorrelationContext>(sp => sp.GetRequiredService<CorrelationContext>());
+
+builder.Services.AddProblemDetails(options =>
+    options.CustomizeProblemDetails = context =>
+        context.ProblemDetails.Extensions["correlationId"] = context.HttpContext.TraceIdentifier);
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 builder.Services.AddRouting(options => options.LowercaseUrls = true);
@@ -103,10 +109,11 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || configuration.GetValue<bool>("OpenApi:Enabled"))
 {
     app.MapOpenApi().WithDocumentPerVersion().AllowAnonymous();
     app.UseSwaggerUI(options =>
@@ -116,12 +123,19 @@ if (app.Environment.IsDevelopment())
             options.SwaggerEndpoint($"/openapi/{description.GroupName}.json", description.GroupName);
         }
     });
+}
 
+if (app.Environment.IsDevelopment() || configuration.GetValue<bool>("DemoData:Seed"))
+{
     await using var scope = app.Services.CreateAsyncScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
     await DevDataSeeder.SeedAsync(dbContext, passwordHasher, DateTime.UtcNow);
+}
 
+if (app.Environment.IsDevelopment())
+{
+    await using var scope = app.Services.CreateAsyncScope();
     var storageOptions = scope.ServiceProvider.GetRequiredService<IOptions<StorageOptions>>().Value;
     await DevelopmentBucket.EnsureExistsAsync(scope.ServiceProvider.GetRequiredService<IAmazonS3>(), storageOptions.BucketName);
 }

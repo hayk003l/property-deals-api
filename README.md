@@ -1,11 +1,46 @@
 # Property Deals API
 
 ![CI](https://github.com/hayk003l/property-deals-api/actions/workflows/ci.yml/badge.svg)
+![Deploy](https://github.com/hayk003l/property-deals-api/actions/workflows/deploy.yml/badge.svg)
 
 A production-style ASP.NET Core API for real estate transactions ("deals"), from listing to closing: properties,
-deal participants with roles, documents, status changes and a full activity history. It will be deployed to AWS
-with least-privilege access: IAM roles instead of static keys, temporary STS credentials, and every resource
-created by Terraform.
+deal participants with roles, documents, status changes and a full activity history. It runs on AWS with
+least-privilege access: IAM roles instead of static keys, temporary STS credentials, every resource created by
+Terraform, and a deploy on every merge to `main`.
+
+```mermaid
+flowchart LR
+    client([Client]) -- HTTPS --> caddy
+
+    subgraph aws[AWS eu-north-1]
+        subgraph vpc[VPC]
+            subgraph public[Public subnet: EC2 t3.small, Docker Compose]
+                caddy[Caddy<br/>TLS from Let's Encrypt] --> api[API]
+                api --> redis[(Redis)]
+                api --> rabbit[[RabbitMQ]]
+                rabbit --> worker[NotificationWorker]
+                worker --> redis
+            end
+            subgraph private[Private subnets]
+                rds[(RDS PostgreSQL 17)]
+            end
+            api -- TLS --> rds
+        end
+        s3[(S3 documents)]
+        ssm[SSM Parameter Store]
+        ecr[ECR]
+        logs[CloudWatch Logs]
+    end
+
+    client -. pre-signed URL .-> s3
+    api -- instance role --> s3
+    public -- read secrets at deploy --> ssm
+    public -- pull images --> ecr
+    public -- awslogs driver --> logs
+
+    gh[GitHub Actions] -- OIDC role --> ecr
+    gh -- SSM Run Command --> public
+```
 
 ## Architecture
 
@@ -72,8 +107,10 @@ is delivered.
 - A .NET Worker Service for notifications
 - xUnit and Moq; integration tests with `WebApplicationFactory` and Testcontainers (PostgreSQL, LocalStack, Redis, RabbitMQ)
 - Docker: multi-stage Alpine images running as a non-root user; EF Core migration bundle; the whole system in Docker Compose
-- GitHub Actions: build, test and build the images on every push and pull request
+- Structured JSON logs with a correlation ID on every line, from the request through the outbox to the worker
+- GitHub Actions: build, test and build the images on every push and pull request; push to ECR and deploy on every merge to `main`
 - Terraform on AWS: VPC, EC2, RDS PostgreSQL, S3, ECR, SSM Parameter Store, CloudWatch Logs, CloudTrail, IAM roles with GitHub OIDC
+- Caddy in front of the API with automatic HTTPS certificates from Let's Encrypt
 
 ## Getting started
 
@@ -280,7 +317,8 @@ that clients can rely on:
   "status": 409,
   "detail": "A deal cannot move from Draft to Closed.",
   "code": "deal.invalid_status_transition",
-  "traceId": "00-…"
+  "traceId": "00-…",
+  "correlationId": "4f9c2b7e1d0a4c3b8e6f5a2d9c1b7e30"
 }
 ```
 
@@ -297,6 +335,33 @@ that clients can rely on:
 A deal you are not part of returns the same 404 as a deal that does not exist, so the API never confirms that
 someone else's deal exists.
 
+### Logs and correlation IDs
+
+Every request has a correlation ID. A client can send its own in the `X-Correlation-Id` header (1–64 letters,
+digits, `.`, `_` or `-`); otherwise the API creates one. The API returns it in the `X-Correlation-Id` response
+header and in every error body, and adds it to every log line written while handling the request.
+
+The ID also travels with the event. A status change stores it on the outbox row, the publisher sends it as the
+RabbitMQ message's `correlation_id`, and the worker logs with it. On AWS, searching CloudWatch Logs for
+`"p9-live-trace-2"` across `/property-deals/api` and `/property-deals/worker` returned (shortened):
+
+```
+api     LoggingBehavior            "Handled ChangeDealStatusCommand in 266 ms"                          CorrelationId: p9-live-trace-2
+api     RabbitMqPublisher          "Connected to RabbitMQ at rabbitmq:5672."                            CorrelationId: p9-live-trace-2
+worker  LoggingNotificationSender  "Notification: deal 42 changed from Active to Cancelled by user 2."  CorrelationId: p9-live-trace-2
+```
+
+Each line is one JSON object:
+
+```json
+{"Timestamp":"2026-12-21T10:49:57.989Z","LogLevel":"Information","Category":"PropertyDeals.NotificationWorker.Notifications.LoggingNotificationSender","Message":"Notification: deal 42 changed from Draft to Active by user 2.","State":{"DealId":42,"OldStatus":"Draft","NewStatus":"Active","ChangedBy":2},"Scopes":[{"Message":"CorrelationId:p9-live-trace-1","CorrelationId":"p9-live-trace-1"}]}
+```
+
+In CloudWatch Logs Insights: `fields @timestamp, Message | filter @message like "p9-live-trace-2" | sort @timestamp`.
+
+Outside Development the logs are one JSON object per line (the built-in `json` console formatter, no extra
+package); in Development they stay as readable single lines.
+
 ## Running tests
 
 ```
@@ -308,7 +373,7 @@ dotnet test PropertyDeals.slnx
 | `PropertyDeals.Domain.Tests` | Entities, value objects, the deal state machine, error codes | nothing |
 | `PropertyDeals.Infrastructure.Tests` | Password hashing, JWT creation, the outbox | nothing |
 | `PropertyDeals.Application.Tests` | Every handler and validator. Moq stands in for the current user, the cache and file storage. Commands run on EF Core's in-memory provider, so the tests also see the activity log and outbox rows they write; queries that read property addresses run on a mocked `IAppDbContext` (MockQueryable). Property cache keys | nothing |
-| `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules, S3 storage, documents through pre-signed URLs, property caching, `Idempotency-Key`, the RabbitMQ publisher, and a status change published exactly once while RabbitMQ is briefly down | Docker running |
+| `PropertyDeals.Api.IntegrationTests` | The whole API over HTTP with real tokens: who can read and change a deal, 401 and 403 cases, refresh-token rotation, rate limiting, database rules, S3 storage, documents through pre-signed URLs, property caching, `Idempotency-Key`, correlation IDs from the request to the outbox and RabbitMQ, the RabbitMQ publisher, and a status change published exactly once while RabbitMQ is briefly down | Docker running |
 | `PropertyDeals.NotificationWorker.Tests` | The real consumer against RabbitMQ and Redis: one notification per message, duplicates skipped, retries, and dead-lettering | Docker running |
 
 The integration and worker tests start their own PostgreSQL, LocalStack, Redis and RabbitMQ containers with
@@ -326,6 +391,51 @@ Testcontainers and apply the migrations; they do not touch the development servi
 The workflow's token can only read the repository. A ruleset on `main` requires a pull request and both checks to
 pass, so a failing test blocks the merge.
 
+## Deployment
+
+`.github/workflows/deploy.yml` runs after CI passes on a push to `main` (a merged pull request), or by hand from the
+Actions tab:
+
+```
+CI passes on main
+  └→ push-images: sign in to AWS with OIDC (no stored keys) → build the 3 images → push them to ECR,
+     tagged with the commit SHA (tags are immutable, so an image that is already there is skipped)
+       └→ deploy: find the running instance tagged App=property-deals
+            ├→ none (the demo is off): stop here, successfully
+            └→ SSM Run Command (AWS-RunShellScript) with the files from deploy/ → deploy.sh <sha> on the instance
+```
+
+`deploy/deploy.sh` runs on the instance as root and:
+
+1. Reads its region, public IP and account from the instance metadata (IMDSv2) and STS.
+2. Reads every setting and secret under `/property-deals` from SSM Parameter Store. The values exist only as
+   environment variables of the deploy process and its containers; nothing is written to disk.
+3. Signs in to ECR with the instance role and pulls the images for that SHA.
+4. `db-init`: as the RDS admin, creates or updates two database users, `property_deals_migrator` (owns the schema)
+   and `property_deals_app` (can only read and write rows).
+5. `migrate`: applies the EF Core migration bundle as `property_deals_migrator`.
+6. Starts or updates Caddy, the API, the worker, Redis and RabbitMQ with `docker compose up --wait`.
+7. Waits until `https://<public-ip>.sslip.io/health/ready` answers, so a broken release fails the workflow.
+
+| Container | Image | Logs to CloudWatch group |
+|---|---|---|
+| `caddy` | `caddy:2.11-alpine`; HTTPS with a Let's Encrypt certificate for `<ip-with-dashes>.sslip.io` | `/property-deals/platform` |
+| `api` | `property-deals/api:<sha>`, not published on any host port; only Caddy reaches it | `/property-deals/api` |
+| `worker` | `property-deals/worker:<sha>` | `/property-deals/worker` |
+| `redis`, `rabbitmq` | `redis:7.4-alpine`, `rabbitmq:4.1-alpine`, with Docker volumes | `/property-deals/platform` |
+| `db-init`, `migrate` | `postgres:17-alpine` (`psql`), `property-deals/migrations:<sha>`; run once per deploy | `/property-deals/api` |
+
+Docker's `awslogs` driver sends each container's output straight to CloudWatch, using the instance role; each
+container gets its own log stream. The database connection uses `SSL Mode=Require`.
+
+The workflow needs two repository variables (Settings → Secrets and variables → Actions → Variables); neither is a
+secret:
+
+| Variable | Value |
+|---|---|
+| `AWS_REGION` | `eu-north-1` |
+| `AWS_DEPLOY_ROLE_ARN` | `terraform output github_deploy_role_arn` in `infra/main` |
+
 ## Infrastructure on AWS
 
 Everything in AWS is created by Terraform in `infra/`; nothing is created by hand in the console. The account is in
@@ -334,14 +444,15 @@ Everything in AWS is created by Terraform in `infra/`; nothing is created by han
 ```
 eu-north-1
 ├── VPC 10.20.0.0/16
-│   ├── public subnet  ── EC2 t3.small (Docker: API, worker, Redis, RabbitMQ) + Elastic IP     [demo only]
+│   ├── public subnet  ── EC2 t3.small (Docker: Caddy, API, worker, Redis, RabbitMQ) + Elastic IP   [demo only]
 │   │                     security group: in 443/80 from anywhere, no 22; out 443/80, 5432 to the database
 │   └── private subnets (2 zones, no internet route) ── RDS PostgreSQL 17, encrypted, not public   [demo only]
 │                         security group: in 5432 from the app security group only; no outbound
 ├── S3: documents (private, encrypted, TLS only) · Terraform state · CloudTrail logs
 ├── ECR: property-deals/api, property-deals/migrations, property-deals/worker (immutable tags, scan on push)
-├── SSM Parameter Store /property-deals/*: database passwords, JWT key, RabbitMQ password (SecureString)
-├── CloudWatch Logs: /property-deals/api, /property-deals/worker (14 days)
+├── SSM Parameter Store /property-deals/*: database passwords, JWT key, RabbitMQ password (SecureString);
+│                         database host, name and admin user, documents bucket name (String)
+├── CloudWatch Logs: /property-deals/api, /property-deals/worker, /property-deals/platform (14 days)
 └── CloudTrail: all regions, log file validation, own bucket
 ```
 
@@ -359,8 +470,16 @@ There are no IAM users and no access keys in the account. Every identity gets te
 |---|---|---|
 | Root user | — | Has no password and no keys; root sign-in is switched off for the account |
 | You | AWS sign-in with MFA, then `aws login`; Terraform uses the same session | The account's full-access role, inside the organization's guardrails (only allowed regions) |
-| EC2 instance role | Instance profile; IMDSv2 only | S3 get/put/delete on `documents/deals/*`; read SSM parameters under `/property-deals`; pull from the 3 ECR repositories; write to the 2 log groups; the SSM agent's own actions for Run Command and Session Manager |
-| GitHub Actions deploy role | OIDC; only for `repo:hayk003l/property-deals-api:ref:refs/heads/main`, sessions of at most 1 hour | Push to the 3 ECR repositories; `ssm:SendCommand` with `AWS-RunShellScript` only on instances tagged `App=property-deals`; read the command results |
+| EC2 instance role | Instance profile; IMDSv2 only | S3 get/put/delete on `documents/deals/*`; read SSM parameters under `/property-deals`; pull from the 3 ECR repositories; write to the 3 log groups; the SSM agent's own actions for Run Command and Session Manager |
+| GitHub Actions deploy role | OIDC; only for `repo:hayk003l/property-deals-api:ref:refs/heads/main`, sessions of at most 1 hour | Push to the 3 ECR repositories; find instances (`ec2:DescribeInstances`); `ssm:SendCommand` with `AWS-RunShellScript` only on instances tagged `App=property-deals`; read the command results |
+
+Inside PostgreSQL there are three users, one per job:
+
+| Database user | Used by | Can |
+|---|---|---|
+| `pd_admin` | `db-init` only | The RDS admin; creates the other two users and their grants |
+| `property_deals_migrator` | `migrate` | Create and change tables in the `public` schema |
+| `property_deals_app` | The API | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on rows; no schema changes |
 
 Guardrails: buckets block all public access and deny requests without TLS; storage, the database and the
 instance disk are encrypted; the instance has no SSH port and no key pair (shell access is through SSM); the
@@ -376,9 +495,32 @@ cd infra/main
 terraform apply -var demo_enabled=true    # about 6 minutes, mostly the database
 terraform apply                           # afterwards: removes the instance, its IP and the database
 ```
-Each demo starts with an empty database. Everything else (secrets, repositories, log groups, roles) stays and costs
+After the demo is on, run the Deploy workflow from the Actions tab (or merge to `main`). It prints the address,
+such as `https://13-48-0-10.sslip.io/swagger`. The same deploy also works from your machine with Git Bash:
+`bash deploy/send-deploy.sh <image-tag>`. If every Run Command ends as `AccessDenied`, your `aws login` session is
+older than the role's 12-hour limit: run `aws login` again.
+
+Each demo starts with a new database filled with the same demo data as Development (see [Trying the API](#trying-the-api);
+every demo user has the password `Password123!`). The data is fake and is deleted with the database when the demo
+ends. Everything else (secrets, repositories, log groups, roles) stays and costs
 almost nothing. The first setup of a new account is `infra/bootstrap` (`terraform init`, `terraform apply`), then
 `infra/main`.
+
+## What I would do in v2
+
+v1 is built to be cheap (one small instance, only while demoing) and easy to explain. With real users I would change:
+
+| Area | v1 | v2 |
+|---|---|---|
+| Compute | One EC2 instance with Docker Compose, deployed with SSM Run Command | ECS on Fargate: one service each for the API and the worker, rolling deploys with health checks, no servers to patch |
+| Entry point | Caddy on the instance, an `sslip.io` name, one Availability Zone | An Application Load Balancer with an ACM certificate for a real domain in Route 53, and AWS WAF in front |
+| Redis, RabbitMQ | Containers with local volumes on the same instance | ElastiCache for Redis and Amazon MQ for RabbitMQ, Multi-AZ |
+| Database | Single-AZ `db.t4g.micro`, no backups, recreated for each demo | Multi-AZ, automated backups and point-in-time recovery, deletion protection, `SSL Mode=VerifyFull` with the RDS CA bundle, RDS Proxy |
+| Private network | The instance sits in the public subnet so it can reach AWS APIs without a NAT gateway | Tasks in private subnets with VPC endpoints for ECR, S3, SSM and CloudWatch Logs, so no traffic leaves AWS |
+| Secrets | Read from SSM at deploy time into environment variables | Secrets Manager with automatic rotation of the database passwords, injected by ECS |
+| Observability | JSON logs with correlation IDs in CloudWatch | OpenTelemetry traces and metrics (W3C trace context instead of a custom header), CloudWatch alarms on errors and latency, dashboards |
+| Delivery | Deploy straight to the only environment | A staging environment, manual approval for production, image signing and vulnerability gates in the pipeline |
+| Notifications | A log line | Real e-mail with Amazon SES, user preferences, and templates |
 
 ## Status
 

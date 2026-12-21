@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using PropertyDeals.Api.IntegrationTests.Infrastructure;
+using PropertyDeals.API.Correlation;
 using PropertyDeals.Contracts;
 using PropertyDeals.Contracts.Deals;
 using PropertyDeals.Domain.Enums;
@@ -53,7 +54,9 @@ public sealed class OutboxDeliveryTests(ApiFactory factory) : IAsyncLifetime
         var agent = await _api.CreateUserAsync(RolesEnum.Agent);
         var dealId = await _api.CreateDealAsync(agent);
 
-        var patch = await _api.ClientFor(agent)
+        var client = _api.ClientFor(agent);
+        client.DefaultRequestHeaders.Add(CorrelationIdMiddleware.HeaderName, "outbox-flow-1");
+        var patch = await client
             .PatchAsJsonAsync($"/api/v1/deals/{dealId}/status", new { status = DealStatusEnum.Active }, TestApi.Json);
         Assert.Equal(HttpStatusCode.NoContent, patch.StatusCode);
 
@@ -88,6 +91,7 @@ public sealed class OutboxDeliveryTests(ApiFactory factory) : IAsyncLifetime
         var delivered = await DrainQueueAsync(queue);
         var message = Assert.Single(delivered);
         Assert.Equal(failed.Id.ToString(), message.MessageId);
+        Assert.Equal("outbox-flow-1", message.CorrelationId);
         Assert.Equal(dealId, message.Event.DealId);
         Assert.Equal(nameof(DealStatusEnum.Draft), message.Event.OldStatus);
         Assert.Equal(nameof(DealStatusEnum.Active), message.Event.NewStatus);
@@ -169,7 +173,7 @@ public sealed class OutboxDeliveryTests(ApiFactory factory) : IAsyncLifetime
         while (await channel.BasicGetAsync(queue, autoAck: true) is { } result)
         {
             var statusChanged = JsonSerializer.Deserialize<DealStatusChangedIntegrationEvent>(result.Body.Span, JsonSerializerOptions.Web)!;
-            messages.Add(new DeliveredMessage(result.BasicProperties.MessageId, statusChanged));
+            messages.Add(new DeliveredMessage(result.BasicProperties.MessageId, result.BasicProperties.CorrelationId, statusChanged));
         }
 
         return messages;
@@ -186,7 +190,7 @@ public sealed class OutboxDeliveryTests(ApiFactory factory) : IAsyncLifetime
 
     private sealed record OutboxRow(Guid Id, int Attempts, DateTime? ProcessedOnUtc, string? Error);
 
-    private sealed record DeliveredMessage(string? MessageId, DealStatusChangedIntegrationEvent Event);
+    private sealed record DeliveredMessage(string? MessageId, string? CorrelationId, DealStatusChangedIntegrationEvent Event);
 
     private sealed class ManualTimeProvider(DateTime utcNow) : TimeProvider
     {

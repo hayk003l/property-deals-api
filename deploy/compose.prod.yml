@@ -1,0 +1,151 @@
+name: property-deals
+
+x-app-logs: &app-logs
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION}
+    awslogs-group: /property-deals/api
+    tag: "{{.Name}}"
+
+x-worker-logs: &worker-logs
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION}
+    awslogs-group: /property-deals/worker
+    tag: "{{.Name}}"
+
+x-platform-logs: &platform-logs
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION}
+    awslogs-group: /property-deals/platform
+    tag: "{{.Name}}"
+
+x-database: &database
+  DB_HOST: ${DB_HOST}
+  DB_NAME: ${DB_NAME}
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *platform-logs
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *platform-logs
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.1-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: property_deals
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *platform-logs
+    restart: unless-stopped
+
+  db-init:
+    image: postgres:17-alpine
+    profiles: [jobs]
+    environment:
+      <<: *database
+      PGSSLMODE: require
+      PGUSER: ${DB_ADMIN_USERNAME}
+      PGPASSWORD: ${DB_ADMIN_PASSWORD}
+      MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD}
+      APP_PASSWORD: ${DB_APP_PASSWORD}
+    volumes:
+      - ./db-init.sql:/db-init.sql:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        psql -h "$$DB_HOST" -d "$$DB_NAME" -v ON_ERROR_STOP=1 -q
+        -v db_name="$$DB_NAME" -v admin_user="$$PGUSER"
+        -v migrator_password="$$MIGRATOR_PASSWORD" -v app_password="$$APP_PASSWORD"
+        -f /db-init.sql
+    logging: *app-logs
+    restart: "no"
+
+  migrate:
+    image: ${REGISTRY}/property-deals/migrations:${IMAGE_TAG}
+    profiles: [jobs]
+    environment:
+      ConnectionStrings__PropertyDeals: Host=${DB_HOST};Port=5432;Database=${DB_NAME};Username=property_deals_migrator;Password=${DB_MIGRATOR_PASSWORD};SSL Mode=Require;GSS Encryption Mode=Disable
+    logging: *app-logs
+    restart: "no"
+
+  api:
+    image: ${REGISTRY}/property-deals/api:${IMAGE_TAG}
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__PropertyDeals: Host=${DB_HOST};Port=5432;Database=${DB_NAME};Username=property_deals_app;Password=${DB_APP_PASSWORD};SSL Mode=Require;GSS Encryption Mode=Disable
+      ConnectionStrings__Redis: redis:6379
+      Jwt__SigningKey: ${JWT_SIGNING_KEY}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: property_deals
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+      Storage__BucketName: ${DOCUMENTS_BUCKET}
+      Storage__Region: ${AWS_REGION}
+      OpenApi__Enabled: "true"
+      DemoData__Seed: "true"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    logging: *app-logs
+    restart: unless-stopped
+
+  worker:
+    image: ${REGISTRY}/property-deals/worker:${IMAGE_TAG}
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Redis: redis:6379
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: property_deals
+      RabbitMq__Password: ${RABBITMQ_PASSWORD}
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    logging: *worker-logs
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
+  redis-data:
+  rabbitmq-data:
