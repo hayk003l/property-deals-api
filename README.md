@@ -471,7 +471,7 @@ There are no IAM users and no access keys in the account. Every identity gets te
 | Root user | — | Has no password and no keys; root sign-in is switched off for the account |
 | You | AWS sign-in with MFA, then `aws login`; Terraform uses the same session | The account's full-access role, inside the organization's guardrails (only allowed regions) |
 | EC2 instance role | Instance profile; IMDSv2 only | S3 get/put/delete on `documents/deals/*`; read SSM parameters under `/property-deals`; pull from the 3 ECR repositories; write to the 3 log groups; the SSM agent's own actions for Run Command and Session Manager |
-| GitHub Actions deploy role | OIDC; only for `repo:hayk003l/property-deals-api:ref:refs/heads/main`, sessions of at most 1 hour | Push to the 3 ECR repositories; find instances (`ec2:DescribeInstances`); `ssm:SendCommand` with `AWS-RunShellScript` only on instances tagged `App=property-deals`; read the command results |
+| GitHub Actions deploy role | OIDC; only for `repo:hayk003l@167113307/property-deals-api@1468495309:ref:refs/heads/main` (owner and repository with their GitHub IDs), sessions of at most 1 hour | Push to the 3 ECR repositories; find instances (`ec2:DescribeInstances`); `ssm:SendCommand` with `AWS-RunShellScript` only on instances tagged `App=property-deals`; read the command results |
 
 Inside PostgreSQL there are three users, one per job:
 

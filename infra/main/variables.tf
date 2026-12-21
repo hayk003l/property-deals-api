@@ -18,6 +18,11 @@ variable "github_repository" {
   default = "hayk003l/property-deals-api"
 }
 
+variable "github_oidc_repository" {
+  type    = string
+  default = "hayk003l@167113307/property-deals-api@1468495309"
+}
+
 variable "demo_enabled" {
   type    = bool
   default = false
